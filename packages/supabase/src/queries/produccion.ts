@@ -968,6 +968,23 @@ export async function marcarEncargoNoVino(
   if (error) throw error
 }
 
+/**
+ * Reactiva un encargo «No vino» cuyo cliente al final SÍ llegó: lo regresa a
+ * 'apartado' para poder cobrarlo por el camino de siempre. El cobro de encargo
+ * exige 'apartado', así que esto es el paso previo a mandarlo al carrito.
+ */
+export async function reactivarEncargo(
+  sb: ClienteLily,
+  encargoId: string,
+): Promise<void> {
+  const llamar = sb.rpc as unknown as (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ error: unknown }>
+  const { error } = await llamar('fn_encargo_reactivar', { p_encargo_id: encargoId })
+  if (error) throw error
+}
+
 /** Cómo se lee cada estado de encargo en pantalla (el crudo 'no_vino' no). */
 export function etiquetaEstadoEncargo(estado: Encargo['estado']): string {
   switch (estado) {

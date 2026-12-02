@@ -15,6 +15,7 @@ import {
   clientePorTelefono,
   cancelarEncargo,
   marcarEncargoNoVino,
+  reactivarEncargo,
   etiquetaEstadoEncargo,
   listarProductosDelDia,
   listarProductosParaVenta,
@@ -570,6 +571,31 @@ export function Encargos() {
   }
 
   /**
+   * «Sí vino»: un encargo del Historial marcado «No vino» cuyo cliente al final
+   * llegó. Se reactiva a 'apartado' y se manda al carrito para cobrarlo por el
+   * camino normal. Si falla al cargar el carrito, queda reactivado en
+   * pendientes (no es un estado roto: se puede cobrar desde ahí).
+   */
+  async function reactivarYCobrar(e: Encargo) {
+    if (
+      itemsEnCarrito.length > 0 &&
+      !window.confirm('El ticket de la caja ya trae cosas. ¿Se tiran para cobrar este encargo?')
+    ) {
+      return
+    }
+    setOcupado(e.id)
+    try {
+      await reactivarEncargo(sb, e.id)
+    } catch (err) {
+      setError(mensajeDeError(err))
+      setOcupado(null)
+      return
+    }
+    // Ya en 'apartado': el camino de cobro de siempre (carrito → nota al cubrir).
+    await llevarAlCarrito({ ...e, estado: 'apartado' })
+  }
+
+  /**
    * El cliente ya pagó y pasa a recoger su encargo: se marca entregado. No
    * cobra ni mueve inventario (eso ya se hizo al pagar); solo lo saca de la
    * cola de pendientes y lo manda al historial.
@@ -889,18 +915,32 @@ export function Encargos() {
                   e={e}
                   conFecha
                   acciones={
-                    <span
-                      className={[
-                        'font-mono text-[11px] uppercase tracking-wide rounded-full px-3 py-1.5',
-                        // «No vino» y «Cancelado» se marcan en carmín profundo
-                        // para que se distingan de un entregado normal al ojear.
-                        e.estado === 'entregado'
-                          ? 'text-sa-green-ink/60 bg-sa-cream-soft'
-                          : 'text-sa-green-deep bg-sa-strawberry/15',
-                      ].join(' ')}
-                    >
-                      {etiquetaEstadoEncargo(e.estado)}
-                    </span>
+                    <>
+                      <span
+                        className={[
+                          'font-mono text-[11px] uppercase tracking-wide rounded-full px-3 py-1.5',
+                          // «No vino» y «Cancelado» se marcan en carmín profundo
+                          // para que se distingan de un entregado normal al ojear.
+                          e.estado === 'entregado'
+                            ? 'text-sa-green-ink/60 bg-sa-cream-soft'
+                            : 'text-sa-green-deep bg-sa-strawberry/15',
+                        ].join(' ')}
+                      >
+                        {etiquetaEstadoEncargo(e.estado)}
+                      </span>
+                      {/* Si el «No vino» al final llegó: se reactiva y se cobra.
+                          Solo para 'no_vino' —un cancelado es cancelado—. */}
+                      {e.estado === 'no_vino' && (
+                        <button
+                          onClick={() => void reactivarYCobrar(e)}
+                          disabled={ocupado === e.id}
+                          className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-4 py-2 rounded-full font-mono text-xs uppercase tracking-wide disabled:opacity-40 transition-colors"
+                          title="El cliente sí llegó: lo regresa a la caja para cobrarlo"
+                        >
+                          {ocupado === e.id ? '…' : 'Sí vino · cobrar'}
+                        </button>
+                      )}
+                    </>
                   }
                 />
               ))}
