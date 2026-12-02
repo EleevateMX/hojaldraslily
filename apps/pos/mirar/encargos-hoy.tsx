@@ -50,6 +50,7 @@ function Acciones({ e }: { e: Encargo }) {
   return (
     <>
       <button className={`${btn} border border-sa-green-ink/15 text-sa-green-ink/70`}>Cancelar</button>
+      <button className={`${btn} border border-sa-green-deep/30 text-sa-green-deep`}>No vino</button>
       <button className={`${btn} border border-sa-green-ink/15 text-sa-green-ink/70`}>Editar</button>
       <button className={`${btn} border border-sa-green-ink/15 text-sa-green-ink/70`}>Anticipo</button>
       <button className="bg-sa-green text-sa-cream px-4 py-2 rounded-full font-mono text-xs uppercase tracking-wide">

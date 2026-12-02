@@ -14,6 +14,8 @@ import {
   marcarEncargoEntregado,
   clientePorTelefono,
   cancelarEncargo,
+  marcarEncargoNoVino,
+  etiquetaEstadoEncargo,
   listarProductosDelDia,
   listarProductosParaVenta,
   listarOrdenesConTiempo,
@@ -531,11 +533,34 @@ export function Encargos() {
   }
 
   async function cancelar(e: Encargo) {
-    if (!window.confirm(`¿Cancelar el encargo de ${e.cliente}? Sus ${e.piezas} piezas vuelven a quedar libres.`)) return
+    // Se aclara que NO se borra: queda en el Historial. Era justo la duda de
+    // la casa —«si cancelo, ¿se desaparece?»—. No: cancelar y «No vino» los dos
+    // conservan el encargo, solo lo sacan del día.
+    if (!window.confirm(`¿Cancelar el encargo de ${e.cliente}? Sus ${e.piezas} piezas vuelven a quedar libres. Queda guardado en el Historial.`)) return
     setOcupado(e.id)
     try {
       await cancelarEncargo(sb, e.id)
-      setAviso(`Encargo de ${e.cliente} cancelado.`)
+      setAviso(`Encargo de ${e.cliente} cancelado. Quedó en el Historial.`)
+      await cargar(false)
+    } catch (err) {
+      setError(mensajeDeError(err))
+    } finally {
+      setOcupado(null)
+    }
+  }
+
+  /**
+   * «No vino»: el cliente no se presentó. Lo saca del día y libera las piezas,
+   * pero —a diferencia de lo que teme la casa— NO lo borra: queda en el
+   * Historial marcado «No vino», para volver a verlo si el cliente se confundió
+   * de día o se anotó mal.
+   */
+  async function noVino(e: Encargo) {
+    if (!window.confirm(`¿Marcar que ${e.cliente} NO vino por su encargo? Se quita del día y sus ${e.piezas} piezas vuelven a quedar libres. NO se borra: queda en el Historial como «No vino».`)) return
+    setOcupado(e.id)
+    try {
+      await marcarEncargoNoVino(sb, e.id)
+      setAviso(`${e.cliente} no vino. Quedó en el Historial como «No vino».`)
       await cargar(false)
     } catch (err) {
       setError(mensajeDeError(err))
@@ -864,8 +889,17 @@ export function Encargos() {
                   e={e}
                   conFecha
                   acciones={
-                    <span className="font-mono text-[11px] uppercase tracking-wide text-sa-green-ink/60 bg-sa-cream-soft rounded-full px-3 py-1.5">
-                      {e.estado}
+                    <span
+                      className={[
+                        'font-mono text-[11px] uppercase tracking-wide rounded-full px-3 py-1.5',
+                        // «No vino» y «Cancelado» se marcan en carmín profundo
+                        // para que se distingan de un entregado normal al ojear.
+                        e.estado === 'entregado'
+                          ? 'text-sa-green-ink/60 bg-sa-cream-soft'
+                          : 'text-sa-green-deep bg-sa-strawberry/15',
+                      ].join(' ')}
+                    >
+                      {etiquetaEstadoEncargo(e.estado)}
                     </span>
                   }
                 />
@@ -978,6 +1012,18 @@ export function Encargos() {
                                     className={`${btn} border border-sa-green-ink/15 text-sa-green-ink/70`}
                                   >
                                     Cancelar
+                                  </button>
+                                  {/* «No vino»: el cliente no se presentó. Lo
+                                      saca del día pero NO lo borra —queda en el
+                                      Historial como «No vino»—, que es justo lo
+                                      que pidió la casa. */}
+                                  <button
+                                    onClick={() => void noVino(e)}
+                                    disabled={ocupado === e.id}
+                                    className={`${btn} border border-sa-green-deep/30 text-sa-green-deep`}
+                                    title="El cliente no vino por su encargo: lo saca del día y libera las piezas, pero queda guardado en el Historial"
+                                  >
+                                    No vino
                                   </button>
                                   {/* Editar: abre el formulario de arriba ya
                                       lleno para corregir nombre, hora, piezas o

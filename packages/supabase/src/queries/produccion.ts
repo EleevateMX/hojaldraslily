@@ -315,7 +315,7 @@ export interface Encargo {
   telefono: string | null
   fecha_entrega: string | null
   hora_entrega: string | null
-  estado: 'apartado' | 'pagado' | 'entregado' | 'cancelado'
+  estado: 'apartado' | 'pagado' | 'entregado' | 'cancelado' | 'no_vino'
   anticipo: number
   para_viaje: boolean
   nota: string | null
@@ -946,6 +946,40 @@ export async function cancelarEncargo(
 }
 
 /**
+ * Marca un encargo como «No vino»: el cliente no se presentó a recogerlo.
+ *
+ * Es distinto de cancelar: la casa quería poder cerrar un no-show del día SIN
+ * borrarlo y poder volver a verlo (el cliente se confundió de día, o se anotó
+ * mal). Como 'cancelado', libera el inventario (deja de contar como apartado)
+ * y lo saca de pendientes, pero queda en el historial con su propia etiqueta.
+ * Solo desde 'apartado'; uno pagado tiene dinero del cliente y no se cierra así.
+ */
+export async function marcarEncargoNoVino(
+  sb: ClienteLily,
+  encargoId: string,
+): Promise<void> {
+  // `fn_encargo_no_vino` es nueva y todavía no está en los tipos generados del
+  // cliente, así que se castea el nombre (mismo patrón que ordenes.ts/empleados.ts).
+  const llamar = sb.rpc as unknown as (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ error: unknown }>
+  const { error } = await llamar('fn_encargo_no_vino', { p_encargo_id: encargoId })
+  if (error) throw error
+}
+
+/** Cómo se lee cada estado de encargo en pantalla (el crudo 'no_vino' no). */
+export function etiquetaEstadoEncargo(estado: Encargo['estado']): string {
+  switch (estado) {
+    case 'apartado': return 'Apartado'
+    case 'pagado': return 'Pagado'
+    case 'entregado': return 'Entregado'
+    case 'cancelado': return 'Cancelado'
+    case 'no_vino': return 'No vino'
+  }
+}
+
+/**
  * Marca un encargo YA PAGADO como entregado (recogido por el cliente). No toca
  * dinero ni inventario —eso se hizo al cobrar—: solo lo saca de la cola de
  * pendientes y lo manda al historial.
@@ -1345,10 +1379,10 @@ export async function historialDeEncargos(
         ' encargo_items(id, producto_id, cantidad, precio_unitario,' +
         ' productos(nombre, imagen_url))',
     )
-    // El historial son los encargos CERRADOS: entregados o cancelados. Un
-    // 'pagado' sin entregar NO va aqui —sigue en pendientes— para que no
-    // aparezca en las dos listas a la vez.
-    .in('estado', ['entregado', 'cancelado'])
+    // El historial son los encargos CERRADOS: entregados, cancelados o los que
+    // el cliente no vino a recoger. Un 'pagado' sin entregar NO va aqui —sigue
+    // en pendientes— para que no aparezca en las dos listas a la vez.
+    .in('estado', ['entregado', 'cancelado', 'no_vino'])
     .order('created_at', { ascending: false })
     .limit(limite)
   if (error) throw error
