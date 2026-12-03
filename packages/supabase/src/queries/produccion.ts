@@ -959,12 +959,14 @@ export async function marcarEncargoNoVino(
   encargoId: string,
 ): Promise<void> {
   // `fn_encargo_no_vino` es nueva y todavía no está en los tipos generados del
-  // cliente, así que se castea el nombre (mismo patrón que ordenes.ts/empleados.ts).
-  const llamar = sb.rpc as unknown as (
+  // cliente, así que se castea el nombre. Se llama INLINE sobre `sb.rpc`: si se
+  // guardara en una variable (`const f = sb.rpc`) se pierde el `this` de
+  // supabase-js y revienta con «Cannot read properties of undefined (reading
+  // 'rest')». Mismo patrón que ordenes.ts/empleados.ts.
+  const { error } = await (sb.rpc as unknown as (
     fn: string,
     args: Record<string, unknown>,
-  ) => Promise<{ error: unknown }>
-  const { error } = await llamar('fn_encargo_no_vino', { p_encargo_id: encargoId })
+  ) => Promise<{ error: unknown }>)('fn_encargo_no_vino', { p_encargo_id: encargoId })
   if (error) throw error
 }
 
@@ -977,11 +979,12 @@ export async function reactivarEncargo(
   sb: ClienteLily,
   encargoId: string,
 ): Promise<void> {
-  const llamar = sb.rpc as unknown as (
+  // Inline sobre `sb.rpc` para no perder el `this` de supabase-js (ver
+  // marcarEncargoNoVino).
+  const { error } = await (sb.rpc as unknown as (
     fn: string,
     args: Record<string, unknown>,
-  ) => Promise<{ error: unknown }>
-  const { error } = await llamar('fn_encargo_reactivar', { p_encargo_id: encargoId })
+  ) => Promise<{ error: unknown }>)('fn_encargo_reactivar', { p_encargo_id: encargoId })
   if (error) throw error
 }
 
