@@ -232,6 +232,27 @@ export async function ventasDelTurno(sb: ClienteLily, corteId: string): Promise<
 }
 
 /**
+ * TODAS las ventas por rango de fecha (en Mérida), no solo el turno abierto.
+ * De solo lectura: cancelar/modificar sigue siendo cosa del turno actual. Para
+ * que la caja pueda consultar las ventas de días anteriores aunque el turno de
+ * hoy esté vacío. Fechas en 'YYYY-MM-DD' o null para sin tope.
+ */
+export async function ventasHistorial(
+  sb: ClienteLily,
+  desde: string | null = null,
+  hasta: string | null = null,
+  limite = 500,
+): Promise<VentaDelTurno[]> {
+  return (
+    (await rpc<VentaDelTurno[] | null>(sb, 'fn_ventas_historial', {
+      p_desde: desde,
+      p_hasta: hasta,
+      p_limite: limite,
+    })) ?? []
+  )
+}
+
+/**
  * Cancela (devuelve) una venta del turno actual.
  *
  * `autorizadoPor` es el empleado de gerencia que metió su PIN. El inventario

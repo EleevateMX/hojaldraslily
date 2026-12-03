@@ -235,6 +235,7 @@ export function Encargos() {
   const limpiarOrden = usePosStore((x) => x.limpiarOrden)
   const itemsEnCarrito = usePosStore((x) => x.items)
   const empleado = usePosStore((x) => x.empleado)
+  const setNombreCliente = usePosStore((x) => x.setNombreCliente)
 
   const base = import.meta.env.BASE_URL
 
@@ -611,6 +612,26 @@ export function Encargos() {
     } finally {
       setOcupado(null)
     }
+  }
+
+  /**
+   * «Agregar más» a un encargo YA PAGADO: el cliente quiere llevarse algo
+   * además de lo que ya pagó. Abre la caja con su nombre puesto y el ticket
+   * vacío, para cobrar lo EXTRA como una venta aparte (a su nombre). No se
+   * toca el encargo pagado —su pan ya se descontó y su dinero ya está en su
+   * corte—: re-cobrarlo entero descontaría el inventario dos veces. Así se
+   * evita el «segundo encargo con el mismo nombre».
+   */
+  function agregarMas(e: Encargo) {
+    if (
+      itemsEnCarrito.length > 0 &&
+      !window.confirm('El ticket de la caja ya trae cosas. ¿Se tiran para cobrarle lo de más a este cliente?')
+    ) {
+      return
+    }
+    limpiarOrden() // limpia también el nombre, por eso se pone después
+    setNombreCliente(e.cliente)
+    navigate('/')
   }
 
   const piezasApartadas = encargos.reduce((s, e) => s + e.piezas, 0)
@@ -1036,14 +1057,28 @@ export function Encargos() {
                                    no se cancela, se devuelve desde el Historial
                                    de la caja (con PIN de gerencia)—, solo
                                    Entregar, que lo saca de pendientes. */
-                                <button
-                                  onClick={() => void entregar(e)}
-                                  disabled={ocupado === e.id}
-                                  className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-4 py-2 rounded-full font-mono text-xs uppercase tracking-wide disabled:opacity-40 transition-colors"
-                                  title="El cliente ya pagó y pasa por su encargo: marcarlo entregado lo saca de pendientes"
-                                >
-                                  {ocupado === e.id ? '…' : 'Entregar'}
-                                </button>
+                                <>
+                                  {/* Si el cliente ya pagó pero quiere llevar
+                                      algo MÁS: se cobra lo extra como una venta
+                                      a su nombre, sin re-abrir el encargo pagado
+                                      (eso descontaría el inventario dos veces). */}
+                                  <button
+                                    onClick={() => agregarMas(e)}
+                                    disabled={ocupado === e.id}
+                                    className={`${btn} border border-sa-green-ink/15 text-sa-green-ink/70`}
+                                    title="El cliente ya pagó pero quiere llevar algo más: abre la caja a su nombre para cobrarle lo extra"
+                                  >
+                                    Agregar más
+                                  </button>
+                                  <button
+                                    onClick={() => void entregar(e)}
+                                    disabled={ocupado === e.id}
+                                    className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-4 py-2 rounded-full font-mono text-xs uppercase tracking-wide disabled:opacity-40 transition-colors"
+                                    title="El cliente ya pagó y pasa por su encargo: marcarlo entregado lo saca de pendientes"
+                                  >
+                                    {ocupado === e.id ? '…' : 'Entregar'}
+                                  </button>
+                                </>
                               ) : (
                                 <>
                                   <button

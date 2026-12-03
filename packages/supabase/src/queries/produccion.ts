@@ -1389,7 +1389,10 @@ export function relojDelHorno(listoEn: string, ahora = new Date()) {
  */
 export async function historialDeEncargos(
   sb: ClienteLily,
-  limite = 100,
+  // Alto a propósito: la casa quiere ver TODO el historial de encargos, no
+  // solo los últimos cien. Con el volumen de la tienda, 1000 es «todo» por
+  // mucho tiempo; si algún día sobra, se le pone un filtro de fecha.
+  limite = 1000,
 ): Promise<Encargo[]> {
   const { data, error } = await sb
     .from('encargos')

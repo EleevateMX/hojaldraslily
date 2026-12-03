@@ -2,61 +2,79 @@ import React, { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { usePosStore } from '@/store/posStore'
 import { sb } from '../lib/sb'
-import { ventasDelTurno, cancelarVentaDelTurno, type VentaDelTurno } from '@lily/supabase'
-import { mxn, mensajeDeError, horaEnMerida } from '@lily/utils'
+import { ventasDelTurno, ventasHistorial, cancelarVentaDelTurno, type VentaDelTurno } from '@lily/supabase'
+import { mxn, mensajeDeError, horaEnMerida, fechaHoraEnMerida } from '@lily/utils'
 import { ModalAutorizacion } from '@/components/pos/ModalAutorizacion'
 import { imprimirComprobanteCancelacion, reimprimirTicketVenta } from '../lib/ticket'
 
 /**
- * El «Historial de tickets» del turno.
+ * El «Historial de tickets» de la caja.
  *
- * La casa lo pidió: a veces, con el cliente todavía en el mostrador, hay que
- * DEVOLVER una venta (una hojaldra cruda) o cambiarla. Esta pantalla lista lo
- * vendido del turno y deja cancelar una venta con PIN de gerencia. Al
- * cancelar, el inventario vuelve solo (se calcula de lo pagado) y el dinero
- * deja de contar en el corte; la devolución física es en el mostrador.
- *
- * Solo el turno actual: una devolución de otro día ya cerrado es otra
- * conversación (y toca al banco si fue tarjeta), y el servidor la rechaza.
+ * Dos vistas:
+ *  - **Este turno**: lo vendido del corte abierto, donde se puede DEVOLVER
+ *    (cancelar) o MODIFICAR una venta con PIN de gerencia —solo del turno
+ *    actual, porque tocar un corte cerrado cambia un turno ya firmado, y el
+ *    servidor lo rechaza—.
+ *  - **Todo el historial**: TODAS las ventas por fecha, de solo lectura. La
+ *    casa lo pidió: «Todavía no hay ventas en este turno» era un callejón sin
+ *    salida —no se podían ver las ventas de ayer—. Aquí se miran y se
+ *    reimprimen, aunque el turno de hoy esté vacío o cerrado.
  */
+
+/** La fecha de Mérida (UTC−6, sin horario de verano) con un corrimiento de días. */
+function fechaMerida(offsetDias = 0): string {
+  const d = new Date(Date.now() + offsetDias * 86_400_000)
+  return d.toLocaleDateString('en-CA', { timeZone: 'America/Merida' })
+}
+
+type Rango = { desde: string | null; hasta: string | null; label: string }
+const RANGOS: Rango[] = [
+  { label: 'Hoy', desde: fechaMerida(0), hasta: fechaMerida(0) },
+  { label: 'Ayer', desde: fechaMerida(-1), hasta: fechaMerida(-1) },
+  { label: '7 días', desde: fechaMerida(-6), hasta: fechaMerida(0) },
+  { label: '30 días', desde: fechaMerida(-29), hasta: fechaMerida(0) },
+  { label: 'Todo', desde: null, hasta: null },
+]
+
 export function Historial() {
   const navigate = useNavigate()
   const { corte, setModificacion, limpiarOrden } = usePosStore()
 
+  // Si hay turno abierto se arranca en «Este turno»; si no, directo a «Todo»,
+  // para que la pantalla nunca sea un callejón sin salida.
+  const [vista, setVista] = useState<'turno' | 'todo'>(corte ? 'turno' : 'todo')
+  const [rango, setRango] = useState<Rango>(RANGOS[2]) // 7 días por omisión
+
   const [ventas, setVentas] = useState<VentaDelTurno[]>([])
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  // La venta que se está cancelando: primero se escribe el motivo, luego pide
-  // el PIN de gerencia.
   const [cancelando, setCancelando] = useState<VentaDelTurno | null>(null)
-  // La venta que se va a modificar (cancelar y rearmar): va directo al PIN.
   const [modificando, setModificando] = useState<VentaDelTurno | null>(null)
   const [motivo, setMotivo] = useState('')
   const [pidiendoPin, setPidiendoPin] = useState(false)
   const [guardando, setGuardando] = useState(false)
 
   const cargar = useCallback(() => {
-    if (!corte) return
     setCargando(true)
-    ventasDelTurno(sb, corte.id)
-      .then(setVentas)
+    setError(null)
+    const p =
+      vista === 'turno'
+        ? corte
+          ? ventasDelTurno(sb, corte.id)
+          : Promise.resolve([])
+        : ventasHistorial(sb, rango.desde, rango.hasta, 1000)
+    p.then(setVentas)
       .catch((e) => setError(mensajeDeError(e)))
       .finally(() => setCargando(false))
-  }, [corte])
+  }, [vista, corte, rango])
 
   useEffect(() => {
-    if (!corte) { navigate('/', { replace: true }); return }
     cargar()
-  }, [corte, cargar, navigate])
+  }, [cargar])
 
-  // El PIN de gerencia sirve a las dos acciones: cancelar o empezar a
-  // modificar. Según cuál esté armada, se hace una u otra.
   async function alAutorizar(nombre: string, jefeId: string) {
     setPidiendoPin(false)
     if (modificando) {
-      // Modificar = cancelar y rearmar: se guarda el crédito (lo ya pagado) y
-      // se vuelve a la caja con el ticket vacío. La venta vieja NO se toca
-      // todavía; el cambio real pasa, atómico, al cobrar la nueva.
       const venta = modificando
       setModificando(null)
       limpiarOrden()
@@ -86,15 +104,54 @@ export function Historial() {
     }
   }
 
+  // Solo se puede cancelar/modificar en «Este turno» con el corte abierto.
+  const editable = vista === 'turno' && !!corte
+
+  const chip = (activo: boolean) =>
+    `font-mono text-xs uppercase tracking-wide px-4 py-2 rounded-full transition-colors ${
+      activo ? 'bg-sa-green text-sa-cream' : 'bg-sa-cream-soft text-sa-green-ink/70 hover:bg-sa-cream-warm'
+    }`
+
   return (
     <div className="h-dvh flex flex-col bg-sa-cream-paper overflow-hidden">
       <header className="bg-sa-green-deep text-sa-cream flex-shrink-0 flex items-center gap-4 px-4 md:px-6 py-3">
         <button onClick={() => navigate('/')} className="text-sa-cream/70 hover:text-sa-cream text-2xl">←</button>
         <div>
           <p className="font-mono text-xs uppercase tracking-widest text-sa-cream/50">Historial de tickets</p>
-          <p className="font-display text-xl">Ventas del turno</p>
+          <p className="font-display text-xl">
+            {vista === 'turno' ? 'Ventas del turno' : 'Todas las ventas'}
+          </p>
         </div>
       </header>
+
+      {/* Toggle de vista + (en «Todo») los rangos de fecha. */}
+      <div className="flex-shrink-0 border-b border-sa-green-ink/10 bg-white/50 px-4 md:px-6 py-3 space-y-3">
+        <div className="flex gap-2">
+          <button onClick={() => setVista('turno')} className={chip(vista === 'turno')}>
+            Este turno
+          </button>
+          <button onClick={() => setVista('todo')} className={chip(vista === 'todo')}>
+            Todo el historial
+          </button>
+        </div>
+        {vista === 'todo' && (
+          <div className="flex gap-2 flex-wrap">
+            {RANGOS.map((r) => (
+              <button
+                key={r.label}
+                onClick={() => setRango(r)}
+                className={`font-mono text-[11px] uppercase tracking-wide px-3 py-1.5 rounded-full border transition-colors ${
+                  rango.label === r.label
+                    ? 'bg-sa-green-ink text-sa-cream border-sa-green-ink'
+                    : 'bg-white border-sa-green-ink/15 text-sa-green-ink/60 hover:bg-sa-cream-warm'
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6">
         {error && (
@@ -102,10 +159,21 @@ export function Historial() {
             <p className="font-mono text-sm text-sa-strawberry">{error}</p>
           </div>
         )}
-        {cargando ? (
+        {vista === 'turno' && !corte ? (
+          <div className="max-w-2xl mx-auto text-center mt-8 space-y-3">
+            <p className="font-mono text-sa-green-ink/50">No hay un turno abierto.</p>
+            <button onClick={() => setVista('todo')} className={chip(false)}>
+              Ver todo el historial
+            </button>
+          </div>
+        ) : cargando ? (
           <p className="font-mono text-sa-green-ink/50 text-center mt-8">Cargando…</p>
         ) : ventas.length === 0 ? (
-          <p className="font-mono text-sa-green-ink/50 text-center mt-8">Todavía no hay ventas en este turno.</p>
+          <p className="font-mono text-sa-green-ink/50 text-center mt-8">
+            {vista === 'turno'
+              ? 'Todavía no hay ventas en este turno.'
+              : 'No hay ventas en este rango de fechas.'}
+          </p>
         ) : (
           <div className="max-w-2xl mx-auto space-y-3">
             {ventas.map((v) => {
@@ -121,7 +189,11 @@ export function Historial() {
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-display text-lg text-sa-green-ink">#{v.folio}</span>
-                        <span className="font-mono text-xs text-sa-green-ink/50">{horaEnMerida(v.created_at)}</span>
+                        {/* En «Todo» va la fecha completa (son de varios días);
+                            en el turno basta la hora. */}
+                        <span className="font-mono text-xs text-sa-green-ink/50">
+                          {vista === 'todo' ? fechaHoraEnMerida(v.created_at) : horaEnMerida(v.created_at)}
+                        </span>
                         <span className="font-mono text-[10px] uppercase tracking-wide bg-sa-cream-soft text-sa-green-ink/60 px-2 py-0.5 rounded-full">
                           {v.canal === 'rappi' ? 'Rappi' : (v.metodo_pago ?? '—')}
                         </span>
@@ -150,7 +222,7 @@ export function Historial() {
                         {mxn(v.total)}
                       </div>
                       <div className="mt-2 flex flex-col gap-1.5 items-end">
-                        {!inactiva && (
+                        {editable && !inactiva && (
                           <>
                             <button
                               onClick={() => { setModificando(v); setCancelando(null); setPidiendoPin(true) }}
@@ -167,7 +239,7 @@ export function Historial() {
                           </>
                         )}
                         {/* Reimprimir es de solo lectura: vale para toda venta,
-                            cancelada o no, porque el papel es un hecho pasado. */}
+                            de cualquier día, porque el papel es un hecho pasado. */}
                         <button
                           onClick={() => reimprimirTicketVenta(v)}
                           className="font-mono text-xs uppercase tracking-wide bg-sa-green-ink/5 hover:bg-sa-green-ink/10 text-sa-green-ink/70 px-3 py-1.5 rounded-full border border-sa-green-ink/15"
