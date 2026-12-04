@@ -14,7 +14,7 @@ import { partirNombreDeVenta } from '../../../packages/supabase/src/queries/cata
 import { Tarjeta } from '../src/pages/Encargos'
 import '../src/index.css'
 
-const btn = 'font-mono text-xs uppercase tracking-wide px-4 py-2 rounded-full transition-colors'
+const btn = 'font-mono text-sm uppercase tracking-wide px-5 py-2.5 rounded-full transition-colors'
 
 // Datos reales de la base (encargos con fecha de entrega = hoy 2026-11-27).
 const hoy = new Date('2026-11-27T11:00:00')
@@ -42,7 +42,7 @@ const porDia = encargosPorDia(encargos, hoy)
 function Acciones({ e }: { e: Encargo }) {
   if (e.estado === 'pagado') {
     return (
-      <button className="bg-sa-green text-sa-cream px-4 py-2 rounded-full font-mono text-xs uppercase tracking-wide">
+      <button className="bg-sa-green text-sa-cream px-5 py-2.5 rounded-full font-mono text-sm uppercase tracking-wide">
         Entregar
       </button>
     )
@@ -53,7 +53,7 @@ function Acciones({ e }: { e: Encargo }) {
       <button className={`${btn} border border-sa-green-deep/30 text-sa-green-deep`}>No vino</button>
       <button className={`${btn} border border-sa-green-ink/15 text-sa-green-ink/70`}>Editar</button>
       <button className={`${btn} border border-sa-green-ink/15 text-sa-green-ink/70`}>Anticipo</button>
-      <button className="bg-sa-green text-sa-cream px-4 py-2 rounded-full font-mono text-xs uppercase tracking-wide">
+      <button className="bg-sa-green text-sa-cream px-5 py-2.5 rounded-full font-mono text-sm uppercase tracking-wide">
         Cobrar
       </button>
     </>
@@ -68,22 +68,22 @@ createRoot(document.getElementById('root')!).render(
           <div className="text-center space-y-2 pt-1">
             <div className="flex items-center justify-center gap-3">
               <span className="hidden sm:block flex-1 border-b border-sa-green-ink/10" />
-              <p className={`font-display text-2xl lg:text-3xl leading-none ${d.vencido ? 'text-sa-green-deep bg-sa-strawberry/25 rounded-full px-4 py-1.5' : 'text-sa-green-ink'}`}>
+              <p className={`font-display text-3xl lg:text-4xl leading-none ${d.vencido ? 'text-sa-green-deep bg-sa-strawberry/25 rounded-full px-5 py-2' : 'text-sa-green-ink'}`}>
                 {d.titulo}
               </p>
               <span className="hidden sm:block flex-1 border-b border-sa-green-ink/10" />
             </div>
-            <p className="font-mono text-[11px] uppercase tracking-wide text-sa-green-ink/45">
+            <p className="font-mono text-sm uppercase tracking-wide text-sa-green-ink/45">
               {d.encargos.length} encargo{d.encargos.length === 1 ? '' : 's'}
             </p>
             <div className="flex flex-wrap justify-center gap-1.5">
               {loQueHayQueEmpacar(d.encargos).map((p) => {
                 const { sabor, medida } = partirNombreDeVenta(p.producto)
                 return (
-                  <span key={p.producto_id} className="inline-flex items-baseline gap-1 bg-white border border-sa-green-ink/10 rounded-full px-3 py-1">
-                    <span className="font-display text-base text-sa-green leading-none">{p.cantidad}</span>
-                    <span className="font-body text-sm text-sa-green-ink">{sabor}</span>
-                    {medida && <span className="font-body text-xs text-sa-green-ink/50">· {medida}</span>}
+                  <span key={p.producto_id} className="inline-flex items-baseline gap-1.5 bg-white border border-sa-green-ink/10 rounded-full px-4 py-1.5">
+                    <span className="font-display text-xl text-sa-green leading-none">{p.cantidad}</span>
+                    <span className="font-body text-base text-sa-green-ink">{sabor}</span>
+                    {medida && <span className="font-body text-sm text-sa-green-ink/55">· {medida}</span>}
                   </span>
                 )
               })}

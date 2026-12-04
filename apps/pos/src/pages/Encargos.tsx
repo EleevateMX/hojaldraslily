@@ -49,8 +49,11 @@ import { ModalAnticipo } from '@/components/pos/ModalAnticipo'
  * el corte del turno.
  */
 
+// Botones grandes: la caja de encargos la usa gente de 50+ en una pantalla de
+// 22", así que todo va un escalón más grande de lo normal para que se lea y se
+// toque sin esfuerzo.
 const btn =
-  'font-mono text-xs uppercase tracking-wide px-4 py-2 rounded-full transition-colors'
+  'font-mono text-sm uppercase tracking-wide px-5 py-2.5 rounded-full transition-colors'
 
 /**
  * Un encargo, igual en la cola de pendientes y en el historial.
@@ -81,16 +84,16 @@ export function Tarjeta({
     <div
       key={e.id}
       className={[
-        'rounded-sa border p-4 bg-white',
+        'rounded-sa border p-5 bg-white',
         vencido ? 'border-sa-green-deep/40' : 'border-sa-green-ink/10',
       ].join(' ')}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="font-display text-lg text-sa-green-ink leading-tight">
+          <p className="font-display text-2xl text-sa-green-ink leading-tight">
             {e.cliente}
           </p>
-          <p className="font-mono text-[11px] uppercase tracking-wide text-sa-green-ink/50 mt-0.5">
+          <p className="font-mono text-sm uppercase tracking-wide text-sa-green-ink/55 mt-1">
             {/* El folio se asigna AL COBRAR, no al apartar: un encargo que se
                 cancela nunca se come un folio. Hasta entonces dice «Pendiente»
                 en vez de un «#null» que no significa nada. */}
@@ -101,14 +104,14 @@ export function Tarjeta({
               su caja o todavia no. Sin esto, la cajera tiene que
               ir a preguntar cada vez que alguien llega. */}
           {e.empacado_at && (
-            <p className="font-mono text-[10px] uppercase tracking-wide text-sa-green-ink bg-sa-mint/25 rounded-full px-2 py-0.5 inline-block mt-1">
+            <p className="font-mono text-xs uppercase tracking-wide text-sa-green-ink bg-sa-mint/25 rounded-full px-2.5 py-1 inline-block mt-1.5">
               Empacado{e.empacado_por ? ` · ${e.empacado_por}` : ''}
             </p>
           )}
         </div>
         <p
           className={[
-            'font-display text-base shrink-0',
+            'font-display text-xl shrink-0',
             vencido ? 'text-sa-strawberry' : 'text-sa-green-ink/70',
           ].join(' ')}
         >
@@ -126,28 +129,28 @@ export function Tarjeta({
         </p>
       </div>
 
-      <div className="mt-3 space-y-1">
+      <div className="mt-3 space-y-1.5">
         {e.items.map((i) => {
           const { sabor, medida } = partirNombreDeVenta(i.producto)
           return (
-            <p key={i.id} className="font-body text-sm text-sa-green-ink">
-              <span className="font-display text-base">{i.cantidad}</span>{' '}
+            <p key={i.id} className="font-body text-lg text-sa-green-ink leading-snug">
+              <span className="font-display text-xl">{i.cantidad}</span>{' '}
               {sabor}
-              {medida && <span className="text-sa-green-ink/50"> · {medida}</span>}
+              {medida && <span className="text-sa-green-ink/55"> · {medida}</span>}
             </p>
           )
         })}
       </div>
 
       {e.nota && (
-        <p className="font-body text-xs text-sa-green-ink/60 mt-2 bg-sa-cream-soft rounded-sa px-2 py-1.5">
+        <p className="font-body text-base text-sa-green-ink/70 mt-2.5 bg-sa-cream-soft rounded-sa px-3 py-2">
           {e.nota}
         </p>
       )}
 
-      <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-sa-green-ink/8">
+      <div className="flex items-center justify-between gap-2 mt-4 pt-4 border-t border-sa-green-ink/8">
         <div>
-          <p className="font-display text-xl text-sa-green leading-none">
+          <p className="font-display text-3xl text-sa-green leading-none">
             {mxn(e.total)}
           </p>
           {/* Pagado NO es entregado. El encargo ya se cobró y el pan sigue
@@ -155,19 +158,19 @@ export function Tarjeta({
               «Pagado», quien la lee la da por cerrada y el cliente llega por
               algo que nadie apartó. Por eso la línea dice las dos cosas. */}
           {e.estado === 'pagado' ? (
-            <p className="font-body text-[11px] text-sa-green-deep font-semibold mt-0.5">
+            <p className="font-body text-sm text-sa-green-deep font-semibold mt-1">
               Pagado · pendiente de entrega
             </p>
           ) : e.anticipo > 0 ? (
             // Abonó una parte: lo que importa es cuánto FALTA para poder darle
             // la nota, no lo que ya dejó.
-            <p className="font-body text-[11px] text-sa-green-ink/60 mt-0.5">
+            <p className="font-body text-sm text-sa-green-ink/70 mt-1">
               Dejó {mxn(e.anticipo)} de anticipo · faltan {mxn(e.total - e.anticipo)}
             </p>
           ) : (
             // Sin abono: pendiente de pago. Dejarlo en blanco hacía que un
             // encargo sin pagar se viera igual que uno listo.
-            <p className="font-body text-[11px] text-sa-green-ink/50 mt-0.5">
+            <p className="font-body text-sm text-sa-green-ink/55 mt-1">
               Pendiente de pago
             </p>
           )}
@@ -641,8 +644,8 @@ export function Encargos() {
     <div className="h-dvh flex flex-col bg-sa-cream-paper overflow-hidden">
       <header className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-5 py-3 bg-sa-green-deep text-sa-cream flex-shrink-0">
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-0 min-w-0">
-          <h1 className="font-display text-2xl">Encargos</h1>
-          <p className="font-mono text-xs uppercase tracking-wide text-sa-cream/60 truncate">
+          <h1 className="font-display text-3xl">Encargos</h1>
+          <p className="font-mono text-sm uppercase tracking-wide text-sa-cream/70 truncate">
             {encargos.length} apartados · {piezasApartadas} piezas · {mxn(dinero)}
           </p>
         </div>
@@ -939,7 +942,7 @@ export function Encargos() {
                     <>
                       <span
                         className={[
-                          'font-mono text-[11px] uppercase tracking-wide rounded-full px-3 py-1.5',
+                          'font-mono text-sm uppercase tracking-wide rounded-full px-4 py-2',
                           // «No vino» y «Cancelado» se marcan en carmín profundo
                           // para que se distingan de un entregado normal al ojear.
                           e.estado === 'entregado'
@@ -955,7 +958,7 @@ export function Encargos() {
                         <button
                           onClick={() => void reactivarYCobrar(e)}
                           disabled={ocupado === e.id}
-                          className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-4 py-2 rounded-full font-mono text-xs uppercase tracking-wide disabled:opacity-40 transition-colors"
+                          className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-5 py-2.5 rounded-full font-mono text-sm uppercase tracking-wide disabled:opacity-40 transition-colors"
                           title="El cliente sí llegó: lo regresa a la caja para cobrarlo"
                         >
                           {ocupado === e.id ? '…' : 'Sí vino · cobrar'}
@@ -992,13 +995,13 @@ export function Encargos() {
                     <span className="hidden sm:block flex-1 border-b border-sa-green-ink/10" />
                     <p
                       className={[
-                        'font-display text-2xl lg:text-3xl leading-none',
+                        'font-display text-3xl lg:text-4xl leading-none',
                         // Lo que se pasó de su día va en carmín profundo, no en
                         // el rosa salmón: ese rosa es un acento de la marca y a
                         // un metro de distancia se ve despintado -- justo lo
                         // que no puede pasarle a lo único urgente de la lista.
                         d.vencido
-                          ? 'text-sa-green-deep bg-sa-strawberry/25 rounded-full px-4 py-1.5'
+                          ? 'text-sa-green-deep bg-sa-strawberry/25 rounded-full px-5 py-2'
                           : 'text-sa-green-ink',
                       ].join(' ')}
                     >
@@ -1006,26 +1009,26 @@ export function Encargos() {
                     </p>
                     <span className="hidden sm:block flex-1 border-b border-sa-green-ink/10" />
                   </div>
-                  <p className="font-mono text-[11px] uppercase tracking-wide text-sa-green-ink/45">
+                  <p className="font-mono text-sm uppercase tracking-wide text-sa-green-ink/45">
                     {d.encargos.length} encargo{d.encargos.length === 1 ? '' : 's'}
                   </p>
                   {/* Resumen por producto del día: «4 Jamón y Queso · Chica ·
                       6 Fiesta · Mini…». Es lo que hay que cortar ese día,
                       sumado de todas las tarjetas de abajo. */}
-                  <div className="flex flex-wrap justify-center gap-1.5">
+                  <div className="flex flex-wrap justify-center gap-2">
                     {loQueHayQueEmpacar(d.encargos).map((p) => {
                       const { sabor, medida } = partirNombreDeVenta(p.producto)
                       return (
                         <span
                           key={p.producto_id}
-                          className="inline-flex items-baseline gap-1 bg-white border border-sa-green-ink/10 rounded-full px-3 py-1"
+                          className="inline-flex items-baseline gap-1.5 bg-white border border-sa-green-ink/10 rounded-full px-4 py-1.5"
                         >
-                          <span className="font-display text-base text-sa-green leading-none">
+                          <span className="font-display text-xl text-sa-green leading-none">
                             {p.cantidad}
                           </span>
-                          <span className="font-body text-sm text-sa-green-ink">{sabor}</span>
+                          <span className="font-body text-base text-sa-green-ink">{sabor}</span>
                           {medida && (
-                            <span className="font-body text-xs text-sa-green-ink/50">· {medida}</span>
+                            <span className="font-body text-sm text-sa-green-ink/55">· {medida}</span>
                           )}
                         </span>
                       )
@@ -1040,7 +1043,7 @@ export function Encargos() {
                 {d.horas.map((h) => (
                   <div key={h.minutos ?? 'sin-hora'} className="space-y-3">
                     {d.horas.length > 1 && (
-                      <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-sa-green">
+                      <p className="font-mono text-sm uppercase tracking-[0.18em] text-sa-green font-semibold">
                         {h.titulo}
                       </p>
                     )}
@@ -1073,7 +1076,7 @@ export function Encargos() {
                                   <button
                                     onClick={() => void entregar(e)}
                                     disabled={ocupado === e.id}
-                                    className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-4 py-2 rounded-full font-mono text-xs uppercase tracking-wide disabled:opacity-40 transition-colors"
+                                    className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-5 py-2.5 rounded-full font-mono text-sm uppercase tracking-wide disabled:opacity-40 transition-colors"
                                     title="El cliente ya pagó y pasa por su encargo: marcarlo entregado lo saca de pendientes"
                                   >
                                     {ocupado === e.id ? '…' : 'Entregar'}
@@ -1129,7 +1132,7 @@ export function Encargos() {
                                   <button
                                     onClick={() => void llevarAlCarrito(e)}
                                     disabled={ocupado === e.id}
-                                    className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-4 py-2 rounded-full font-mono text-xs uppercase tracking-wide disabled:opacity-40 transition-colors"
+                                    className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-5 py-2.5 rounded-full font-mono text-sm uppercase tracking-wide disabled:opacity-40 transition-colors"
                                     title="Lo pasa al carrito de la caja ya precargado: ahí eliges cómo paga, agregas lo que se lleve de más, y la nota sale al cubrir el total"
                                   >
                                     {ocupado === e.id ? '…' : 'Cobrar'}
@@ -1144,14 +1147,14 @@ export function Encargos() {
                                   <button
                                     onClick={() => void cobrarDirecto(e, 'efectivo')}
                                     disabled={ocupado === e.id}
-                                    className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-4 py-2 rounded-full font-mono text-xs uppercase tracking-wide disabled:opacity-40 transition-colors"
+                                    className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-5 py-2.5 rounded-full font-mono text-sm uppercase tracking-wide disabled:opacity-40 transition-colors"
                                   >
                                     {ocupado === e.id ? '…' : 'Cobrar efectivo'}
                                   </button>
                                   <button
                                     onClick={() => void cobrarDirecto(e, 'tarjeta')}
                                     disabled={ocupado === e.id}
-                                    className="bg-sa-green-ink hover:bg-sa-green-ink/85 text-sa-cream px-4 py-2 rounded-full font-mono text-xs uppercase tracking-wide disabled:opacity-40 transition-colors"
+                                    className="bg-sa-green-ink hover:bg-sa-green-ink/85 text-sa-cream px-5 py-2.5 rounded-full font-mono text-sm uppercase tracking-wide disabled:opacity-40 transition-colors"
                                   >
                                     Cobrar terminal
                                   </button>
