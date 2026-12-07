@@ -1406,7 +1406,15 @@ export async function historialDeEncargos(
     // el cliente no vino a recoger. Un 'pagado' sin entregar NO va aqui —sigue
     // en pendientes— para que no aparezca en las dos listas a la vez.
     .in('estado', ['entregado', 'cancelado', 'no_vino'])
-    .order('created_at', { ascending: false })
+    // Ordenado por CUANDO SE CERRO (updated_at), no por cuando se creo. Era el
+    // reclamo de la casa: «los encargos entregados no se iban al historial». Si
+    // se piden: un encargo creado el martes y entregado el domingo (el cliente
+    // pago y volvio al dia siguiente por la lluvia) salia hundido cinco dias
+    // abajo, debajo de todo lo creado despues —parecia que no estaba—. Con
+    // updated_at, lo recien entregado sale ARRIBA, que es donde el mostrador lo
+    // busca al acabar de entregarlo. `nullsLast` por si algun encargo viejo no
+    // trae updated_at.
+    .order('updated_at', { ascending: false, nullsFirst: false })
     .limit(limite)
   if (error) throw error
   return armarEncargos(data)

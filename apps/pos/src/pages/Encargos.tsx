@@ -270,13 +270,22 @@ export function Encargos() {
   }, [cargar])
 
   useEffect(() => {
-    if (vista !== 'historial' || historial !== null) return
+    // Se recarga CADA VEZ que se abre la pestaña, no una sola vez. Antes el
+    // guardia `historial !== null` lo cargaba al primer toque y nunca mas: un
+    // encargo entregado despues de eso no aparecia hasta recargar la pagina
+    // entera —era justo el reclamo de la casa, «no se iba al historial»—. Las
+    // acciones que cierran un encargo (entregar, cancelar, no vino) invalidan
+    // la lista poniendola en null, asi que al volver a la pestaña se vuelve a
+    // pedir fresca. `historial` NO va en las dependencias: con el, el setState
+    // de la respuesta re-dispararia el efecto en bucle.
+    if (vista !== 'historial') return
     setCargandoHistorial(true)
     historialDeEncargos(sb)
       .then(setHistorial)
       .catch((e) => setError(mensajeDeError(e)))
       .finally(() => setCargandoHistorial(false))
-  }, [vista, historial])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vista])
 
   // Partidos por día de entrega, que es como los lee el mostrador: una lista
   // corrida de treinta tarjetas no deja ver de cuáles hay que preocuparse hoy.
