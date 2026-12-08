@@ -68,6 +68,47 @@ export async function facturasListar(sb: ClienteLily, desde: string, hasta: stri
   return (await rpc<FacturaGlobal[] | null>(sb, 'fn_facturas_listar', { p_desde: desde, p_hasta: hasta })) ?? []
 }
 
+// --------- Desglose por método (informativo, para contabilidad) ------------
+// La contadora quiere ver, de un periodo, cuánto entró por cada forma de pago
+// para saber qué timbrar al SAT. Es de solo lectura (no timbra). La global de
+// hoy ampara solo lo de tarjeta; el efectivo se timbra aparte (Monto manual).
+
+/** Lo que entró por un método en el periodo, con el rango de folios de ese método. */
+export interface DesgloseMetodo {
+  /** `efectivo` | `tarjeta` | `inbursa` | `transferencia` | `rappi` | … */
+  metodo: string
+  /** Cuántas notas (folios) tuvieron algo de ese método. */
+  notas: number
+  /** Importe cobrado por ese método (las partes de un pago mixto cuentan por separado). */
+  importe: number
+  primera_nota: number | null
+  ultima_nota: number | null
+}
+
+/** El desglose de ventas por método de pago en un rango de fechas (informativo). */
+export async function desgloseVentasPeriodo(sb: ClienteLily, desde: string, hasta: string): Promise<DesgloseMetodo[]> {
+  return (await rpc<DesgloseMetodo[] | null>(sb, 'fn_ventas_desglose_periodo', { p_desde: desde, p_hasta: hasta })) ?? []
+}
+
+/** Qué notas abarca un periodo: de cuál a cuál, cuántas, su total y cuántas ya se facturaron. */
+export interface CoberturaPeriodo {
+  primera_nota: number | null
+  ultima_nota: number | null
+  notas: number
+  total: number
+  ya_amparadas: number
+  ya_nominadas: number
+}
+
+/** La cobertura de un periodo (de qué nota a qué nota abarca), para el timbrado. */
+export async function periodoCobertura(sb: ClienteLily, desde: string, hasta: string): Promise<CoberturaPeriodo | null> {
+  const filas = await rpc<CoberturaPeriodo[] | null>(sb, 'fn_periodo_cobertura', { p_desde: desde, p_hasta: hasta })
+  const c = filas && filas[0]
+  // La función siempre devuelve una fila; si el periodo está vacío, viene con
+  // folios en null. Eso se trata como «sin notas», no como un error.
+  return c && c.primera_nota != null ? c : (c ?? null)
+}
+
 /** Un renglón de una factura/prefactura: su concepto (con el folio) y su importe. */
 export interface RenglonFactura {
   concepto: string
