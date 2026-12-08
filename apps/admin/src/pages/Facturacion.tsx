@@ -466,13 +466,13 @@ export default function Facturacion({
   // y una descripción que dice de qué método es, todo ya puesto. Reusa el
   // camino manual que ya existe —el único para declarar efectivo— sin tocar la
   // global de tarjeta.
-  function timbrarComoManual(a: { desde: string; hasta: string; total: number; metodo: string; nombre: string }) {
+  function timbrarComoManual(a: { desde: string; hasta: string; total: number; etiqueta: string }) {
     setModo('global')
     setSub('manual')
     setDesde(a.desde)
     setHasta(a.hasta)
     setMontoManual(a.total.toFixed(2))
-    setDescripcion(`Ventas en ${a.nombre} del ${a.desde} al ${a.hasta}`)
+    setDescripcion(`Ventas en ${a.etiqueta} del ${a.desde} al ${a.hasta}`)
     setOk(null); setAviso(null); setError(null)
   }
 

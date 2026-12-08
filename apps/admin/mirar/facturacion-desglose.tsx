@@ -33,7 +33,7 @@ createRoot(document.getElementById('root')!).render(
       <FacturacionDesglose
         fuente={async () => DESGLOSE}
         fuenteCobertura={async () => COBERTURA}
-        alTimbrarManual={(a) => alert(`Al Monto manual: ${a.nombre} ${a.desde}→${a.hasta} = $${a.total}`)}
+        alTimbrarManual={(a) => alert(`Al Monto manual: ${a.etiqueta} ${a.desde}→${a.hasta} = $${a.total}`)}
       />
     </div>
   </div>,

@@ -8,16 +8,19 @@ import { mxn, mensajeDeError } from '@lily/utils'
 import { Loading, ErrorMsg, Panel, Field, cx } from '../ui'
 
 /**
- * Admin → Facturación → «Desglose (informativo)».
+ * Admin → Facturación → «Desglose por método».
  *
  * La contadora lo pidió: antes de timbrar al SAT, ver de un periodo cuánto
  * entró por CADA forma de pago —Efectivo, Terminal 1 (Banorte), Terminal 2
  * (Inbursa) y Transferencia— para saber qué declarar conforme a sus ingresos.
  *
- * Es SOLO LECTURA: no timbra nada. La factura global automática (por día o por
- * periodo) ampara solo lo cobrado con tarjeta; el efectivo se timbra aparte,
- * hoy por el «Monto manual» (el botón de cada renglón lleva allá con el importe
- * y las fechas ya puestos). Por eso esta pantalla separa una cosa de la otra.
+ * Y el importe a timbrar puede ser de UNO O VARIOS métodos: marca las casillas
+ * de las formas de pago que quiere (hoy solo efectivo, mañana efectivo +
+ * transferencia, o todo), se suman, y ese total se lleva al «Monto manual» con
+ * las fechas y una descripción que dice de qué métodos es. Reusa el único
+ * camino que hoy declara efectivo; no toca la global automática de tarjeta.
+ *
+ * Es SOLO LECTURA: aquí no se timbra nada, solo se arma el importe.
  *
  * `fuente*` están para el arnés de `mirar/facturacion-desglose.html`.
  */
@@ -37,7 +40,7 @@ const NOMBRE_METODO: Record<string, string> = {
   cortesia: 'Cortesía',
   otro: 'Otro',
 }
-/** Los que de verdad declara como ingreso (para el atajo de timbrar). */
+/** El nombre corto para la descripción del CFDI («Ventas en efectivo del…»). */
 const NOMBRE_CORTO: Record<string, string> = {
   efectivo: 'efectivo',
   tarjeta: 'Terminal 1',
@@ -52,15 +55,23 @@ function rangoFolios(d: DesgloseMetodo): string {
   return `#${d.primera_nota} a #${d.ultima_nota}`
 }
 
+/** «efectivo», «efectivo y transferencia», «efectivo, Terminal 2 y transferencia». */
+function etiquetaMetodos(keys: string[]): string {
+  const nombres = keys.map((k) => NOMBRE_CORTO[k] ?? NOMBRE_METODO[k] ?? k)
+  if (nombres.length === 0) return ''
+  if (nombres.length === 1) return nombres[0]
+  return `${nombres.slice(0, -1).join(', ')} y ${nombres[nombres.length - 1]}`
+}
+
 export default function FacturacionDesglose({
   fuente = (d: string, h: string) => desgloseVentasPeriodo(sb, d, h),
   fuenteCobertura = (d: string, h: string) => periodoCobertura(sb, d, h),
-  /** Para timbrar el importe de un método como «Monto manual», con todo puesto. */
+  /** Lleva el importe de los métodos marcados al «Monto manual», con todo puesto. */
   alTimbrarManual,
 }: {
   fuente?: (desde: string, hasta: string) => Promise<DesgloseMetodo[]>
   fuenteCobertura?: (desde: string, hasta: string) => Promise<CoberturaPeriodo | null>
-  alTimbrarManual?: (a: { desde: string; hasta: string; total: number; metodo: string; nombre: string }) => void
+  alTimbrarManual?: (a: { desde: string; hasta: string; total: number; etiqueta: string }) => void
 } = {}) {
   const [desde, setDesde] = useState(inicioDeMes)
   const [hasta, setHasta] = useState(hoyMerida)
@@ -68,6 +79,8 @@ export default function FacturacionDesglose({
   const [cobertura, setCobertura] = useState<CoberturaPeriodo | null>(null)
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Qué métodos están marcados para timbrar. Se arma el importe sumando estos.
+  const [sel, setSel] = useState<Set<string>>(new Set())
 
   async function cargar() {
     if (hasta < desde) { setError('El fin del periodo es antes del inicio.'); return }
@@ -75,6 +88,8 @@ export default function FacturacionDesglose({
     try {
       const [ds, cob] = await Promise.all([fuente(desde, hasta), fuenteCobertura(desde, hasta)])
       setFilas(ds); setCobertura(cob)
+      // Al cambiar de periodo, se borra la selección: los importes son otros.
+      setSel(new Set())
     } catch (e) {
       setError(mensajeDeError(e))
     } finally {
@@ -84,6 +99,22 @@ export default function FacturacionDesglose({
   useEffect(() => { void cargar() }, [desde, hasta]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const total = useMemo(() => filas.reduce((s, f) => s + Number(f.importe), 0), [filas])
+  const totalSel = useMemo(
+    () => filas.filter((f) => sel.has(f.metodo)).reduce((s, f) => s + Number(f.importe), 0),
+    [filas, sel],
+  )
+  const etiquetaSel = useMemo(
+    () => etiquetaMetodos(filas.filter((f) => sel.has(f.metodo)).map((f) => f.metodo)),
+    [filas, sel],
+  )
+  function toggle(m: string) {
+    setSel((prev) => {
+      const n = new Set(prev)
+      if (n.has(m)) n.delete(m); else n.add(m)
+      return n
+    })
+  }
+  const todosMarcados = filas.length > 0 && sel.size === filas.length
 
   // Quincenas y mes, los recortes que de verdad usa (el primero a revisar es la
   // 1ª quincena de diciembre, en efectivo).
@@ -94,13 +125,15 @@ export default function FacturacionDesglose({
     [inicioDeMes(), hoyMerida(), 'Este mes'],
   ]
 
+  const seleccionable = !!alTimbrarManual
+
   return (
     <div className="space-y-4">
       <div className="rounded-sa border border-sa-green-ink/15 bg-sa-cream-soft px-4 py-3 text-sm text-sa-green-ink">
-        <b>Informativo.</b> Aquí ves cuánto entró por cada forma de pago en el periodo, para saber
-        qué timbrar. No timbra nada. Recuerda: la factura <b>global</b> ampara solo lo de tarjeta
-        (Terminal 1 y 2); el <b>efectivo</b> se timbra aparte, con el botón de cada renglón (va al
-        «Monto manual» con el importe y las fechas ya puestos).
+        <b>Informativo.</b> Aquí ves cuánto entró por cada forma de pago en el periodo. Para timbrar,
+        <b> marca una o varias</b> formas de pago (por ejemplo solo efectivo, o efectivo y transferencia)
+        y súmalas con el botón de abajo: ese importe va al «Monto manual» con las fechas ya puestas.
+        La factura <b>global automática</b> ampara aparte lo de tarjeta (Terminal 1 y 2).
       </div>
 
       <Panel>
@@ -153,52 +186,89 @@ export default function FacturacionDesglose({
           )}
 
           {filas.length > 0 && (
-            <div className={cx.tableWrap}>
-              <table className={cx.table}>
-                <thead className={cx.thead}>
-                  <tr>
-                    <th className={cx.th}>Forma de pago</th>
-                    <th className={cx.thNum}>Notas</th>
-                    <th className={cx.th}>Folios</th>
-                    <th className={cx.thNum}>Importe</th>
-                    {alTimbrarManual && <th className={cx.th}></th>}
-                  </tr>
-                </thead>
-                <tbody className={cx.tbody}>
-                  {filas.map((f) => (
-                    <tr key={f.metodo} className={cx.tr}>
-                      <td className={cx.td}>{NOMBRE_METODO[f.metodo] ?? f.metodo}</td>
-                      <td className={cx.tdNum}>{f.notas}</td>
-                      <td className={`${cx.td} font-mono text-xs`}>{rangoFolios(f)}</td>
-                      <td className={`${cx.tdNum} font-semibold`}>{mxn(f.importe)}</td>
-                      {alTimbrarManual && (
-                        <td className={cx.td}>
-                          {NOMBRE_CORTO[f.metodo] && (
-                            <button
-                              className={cx.btnSec}
-                              onClick={() => alTimbrarManual({
-                                desde, hasta, total: Number(f.importe),
-                                metodo: f.metodo, nombre: NOMBRE_CORTO[f.metodo],
-                              })}
-                              title={`Llena el «Monto manual» con ${mxn(f.importe)} de ${NOMBRE_CORTO[f.metodo]} para este periodo`}
-                            >
-                              Timbrar este importe →
-                            </button>
-                          )}
-                        </td>
+            <>
+              <div className={cx.tableWrap}>
+                <table className={cx.table}>
+                  <thead className={cx.thead}>
+                    <tr>
+                      {seleccionable && (
+                        <th className={cx.th}>
+                          <label className="flex items-center gap-2 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={todosMarcados}
+                              onChange={() => setSel(todosMarcados ? new Set() : new Set(filas.map((f) => f.metodo)))}
+                              className="h-4 w-4 accent-sa-green"
+                            />
+                            <span>Timbrar</span>
+                          </label>
+                        </th>
                       )}
+                      <th className={cx.th}>Forma de pago</th>
+                      <th className={cx.thNum}>Notas</th>
+                      <th className={cx.th}>Folios</th>
+                      <th className={cx.thNum}>Importe</th>
                     </tr>
-                  ))}
-                  <tr className="bg-sa-cream-soft font-semibold">
-                    <td className={cx.td}>Total del periodo</td>
-                    <td className={cx.tdNum}>{cobertura?.notas ?? ''}</td>
-                    <td className={cx.td}></td>
-                    <td className={cx.tdNum}>{mxn(total)}</td>
-                    {alTimbrarManual && <td className={cx.td}></td>}
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className={cx.tbody}>
+                    {filas.map((f) => {
+                      const marcada = sel.has(f.metodo)
+                      return (
+                        <tr
+                          key={f.metodo}
+                          className={`${cx.tr} ${seleccionable ? 'cursor-pointer' : ''} ${marcada ? 'bg-sa-green/5' : ''}`}
+                          onClick={seleccionable ? () => toggle(f.metodo) : undefined}
+                        >
+                          {seleccionable && (
+                            <td className={cx.td}>
+                              <input
+                                type="checkbox"
+                                checked={marcada}
+                                onChange={() => toggle(f.metodo)}
+                                onClick={(e) => e.stopPropagation()}
+                                className="h-4 w-4 accent-sa-green"
+                              />
+                            </td>
+                          )}
+                          <td className={cx.td}>{NOMBRE_METODO[f.metodo] ?? f.metodo}</td>
+                          <td className={cx.tdNum}>{f.notas}</td>
+                          <td className={`${cx.td} font-mono text-xs`}>{rangoFolios(f)}</td>
+                          <td className={`${cx.tdNum} font-semibold`}>{mxn(f.importe)}</td>
+                        </tr>
+                      )
+                    })}
+                    <tr className="bg-sa-cream-soft font-semibold">
+                      {seleccionable && <td className={cx.td}></td>}
+                      <td className={cx.td}>Total del periodo</td>
+                      <td className={cx.tdNum}>{cobertura?.notas ?? ''}</td>
+                      <td className={cx.td}></td>
+                      <td className={cx.tdNum}>{mxn(total)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Barra de selección: lo marcado se suma y se lleva al Monto manual. */}
+              {seleccionable && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-sa border border-sa-green-ink/15 bg-white px-4 py-3">
+                  <div>
+                    <p className={cx.label}>Importe a timbrar (lo marcado)</p>
+                    <p className="font-display text-2xl text-sa-green-ink">
+                      {mxn(totalSel)}
+                      {etiquetaSel && <span className={`ml-2 text-sm font-body ${cx.muted}`}>· {etiquetaSel}</span>}
+                    </p>
+                  </div>
+                  <button
+                    className={cx.btnPrimary}
+                    disabled={sel.size === 0}
+                    onClick={() => alTimbrarManual!({ desde, hasta, total: totalSel, etiqueta: etiquetaSel })}
+                    title="Lleva este importe al «Monto manual» con las fechas y la descripción ya puestas"
+                  >
+                    Timbrar lo marcado →
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </>
       )}
