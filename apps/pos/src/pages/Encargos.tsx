@@ -39,6 +39,7 @@ import { sb } from '@/lib/sb'
 import { sacarTicket } from '@/lib/ticket'
 import { ModalAnticipo } from '@/components/pos/ModalAnticipo'
 import { ModalAutorizacion } from '@/components/pos/ModalAutorizacion'
+import { Lupa } from '@/components/pos/IconosUI'
 
 /**
  * Encargos, desde la caja.
@@ -58,6 +59,10 @@ import { ModalAutorizacion } from '@/components/pos/ModalAutorizacion'
 // toque sin esfuerzo.
 const btn =
   'font-mono text-sm uppercase tracking-wide px-5 py-2.5 rounded-full transition-colors'
+
+/** Minúsculas y sin acentos, para que «maria» encuentre a «María». */
+const quitarAcentos = (s: string) =>
+  s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
 
 /**
  * Un encargo, igual en la cola de pendientes y en el historial.
@@ -247,6 +252,11 @@ export function Encargos() {
   const [busca, setBusca] = useState('')
   const [guardando, setGuardando] = useState(false)
 
+  // Buscador de la LISTA de encargos (pendientes e historial): escribir un
+  // nombre (o un teléfono) para hallar a alguien rápido al cobrar, separar o
+  // agregar. Distinto de `busca`, que filtra el catálogo del formulario.
+  const [buscaEncargo, setBuscaEncargo] = useState('')
+
   // Mandar a producir ya NO vive aqui: vive en el panel de Produccion de la
   // caja, junto a lo que hay en el horno y a lo que queda. Tenerlo en dos
   // lugares era pedirle a quien atiende que recordara en cual de los dos
@@ -308,9 +318,31 @@ export function Encargos() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vista])
 
+  // El buscador: hallar a alguien por nombre (sin que estorben los acentos) o
+  // por teléfono. Vacío = todo. `encargosVista` es lo que se pinta; `porDia` y
+  // el historial salen de ahí, así que el agrupado por día se respeta.
+  const coincide = (e: Encargo, q: string) => {
+    if (quitarAcentos(e.cliente).includes(q)) return true
+    // El teléfono solo cuenta si la búsqueda trae dígitos: si no, `includes('')`
+    // sería siempre verdadero y la búsqueda de nombre no filtraría nada.
+    const soloDig = q.replace(/\D/g, '')
+    return soloDig !== '' && (e.telefono ?? '').replace(/\D/g, '').includes(soloDig)
+  }
+  const encargosVista = useMemo(() => {
+    const q = quitarAcentos(buscaEncargo.trim())
+    return q ? encargos.filter((e) => coincide(e, q)) : encargos
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [encargos, buscaEncargo])
+  const historialVista = useMemo(() => {
+    const h = historial ?? []
+    const q = quitarAcentos(buscaEncargo.trim())
+    return q ? h.filter((e) => coincide(e, q)) : h
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [historial, buscaEncargo])
+
   // Partidos por día de entrega, que es como los lee el mostrador: una lista
   // corrida de treinta tarjetas no deja ver de cuáles hay que preocuparse hoy.
-  const porDia = useMemo(() => encargosPorDia(encargos), [encargos])
+  const porDia = useMemo(() => encargosPorDia(encargosVista), [encargosVista])
 
   const filtradas = useMemo(() => {
     const q = busca.trim().toLowerCase()
@@ -1066,6 +1098,31 @@ export function Encargos() {
           </section>
         )}
 
+        {/* Buscador de la lista: hallar a alguien por nombre o teléfono para
+            cobrar, separar o agregar sin recorrer treinta tarjetas. Filtra la
+            lista de abajo (pendientes o historial, según la pestaña). */}
+        <div className="relative">
+          <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sa-green-ink/40">
+            <Lupa className="w-5 h-5" />
+          </span>
+          <input
+            className="w-full rounded-sa border border-sa-green-ink/15 bg-white py-3 pl-11 pr-11 text-base text-sa-green-ink placeholder:text-sa-green-ink/40 focus:border-sa-green focus:outline-none"
+            placeholder="Buscar un encargo por nombre o teléfono…"
+            value={buscaEncargo}
+            onChange={(e) => setBuscaEncargo(e.target.value)}
+            aria-label="Buscar un encargo por nombre o teléfono"
+          />
+          {buscaEncargo && (
+            <button
+              onClick={() => setBuscaEncargo('')}
+              className="absolute right-3 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full text-sa-green-ink/50 hover:bg-sa-cream-soft hover:text-sa-green-ink"
+              aria-label="Borrar la búsqueda"
+            >
+              ✕
+            </button>
+          )}
+        </div>
+
         {/* Dos listas: la cola de lo que viene, y lo que ya pasó. */}
         <div className="flex gap-2">
           {(['pendientes', 'historial'] as const).map((v) => (
@@ -1089,17 +1146,28 @@ export function Encargos() {
         {vista === 'historial' ? (
           cargandoHistorial ? (
             <p className="font-mono text-sm text-sa-green-ink/50 text-center py-12">Cargando…</p>
-          ) : (historial ?? []).length === 0 ? (
+          ) : historialVista.length === 0 ? (
             <div className="bg-white rounded-sa shadow-sa-sm p-8 text-center">
-              <p className="font-display text-2xl text-sa-green-ink">Todavía no hay historial</p>
-              <p className="font-body text-sa-green-ink/60 mt-2">
-                Aquí van quedando los encargos que ya se cobraron, se entregaron
-                o se cancelaron, para cuando alguien vuelva a preguntar.
-              </p>
+              {buscaEncargo.trim() ? (
+                <>
+                  <p className="font-display text-2xl text-sa-green-ink">Nadie con «{buscaEncargo.trim()}»</p>
+                  <p className="font-body text-sa-green-ink/60 mt-2">
+                    No hay encargos en el historial con ese nombre o teléfono.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="font-display text-2xl text-sa-green-ink">Todavía no hay historial</p>
+                  <p className="font-body text-sa-green-ink/60 mt-2">
+                    Aquí van quedando los encargos que ya se cobraron, se entregaron
+                    o se cancelaron, para cuando alguien vuelva a preguntar.
+                  </p>
+                </>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              {(historial ?? []).map((e) => (
+              {historialVista.map((e) => (
                 <Tarjeta
                   key={e.id}
                   e={e}
@@ -1144,6 +1212,14 @@ export function Encargos() {
             <p className="font-body text-sa-green-ink/60 mt-2">
               Cuando alguien encargue piezas, se separan aquí hasta que las
               pague.
+            </p>
+          </div>
+        ) : porDia.length === 0 ? (
+          <div className="bg-white rounded-sa shadow-sa-sm p-8 text-center">
+            <p className="font-display text-2xl text-sa-green-ink">Nadie con «{buscaEncargo.trim()}»</p>
+            <p className="font-body text-sa-green-ink/60 mt-2">
+              No hay encargos pendientes con ese nombre o teléfono. Prueba en el
+              Historial, o revisa cómo está escrito.
             </p>
           </div>
         ) : (
