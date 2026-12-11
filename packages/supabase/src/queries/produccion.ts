@@ -482,6 +482,45 @@ export async function editarEncargo(
   if (error) throw error
 }
 
+/** Los datos de un encargo que se pueden corregir sin tocar lo que lleva. */
+export interface DatosEncargo {
+  cliente: string
+  telefono?: string
+  fecha_entrega?: string
+  hora_entrega?: string
+  nota?: string
+}
+
+/**
+ * Edita SOLO los datos de un encargo —nombre, telefono, fecha, hora, nota— sin
+ * tocar lo que lleva ni el dinero. A diferencia de `editarEncargo`, esto SI
+ * funciona en un encargo ya PAGADO: cambiar el nombre o la hora de entrega no
+ * mueve inventario ni corte (la venta ya se registro; la hora es solo cuando
+ * pasan a recogerlo). Para cambiar lo que lleva de un pagado hay que modificar
+ * la venta en el Historial de la caja; eso no se hace aqui.
+ */
+export async function editarDatosEncargo(
+  sb: ClienteLily,
+  encargoId: string,
+  d: DatosEncargo,
+): Promise<void> {
+  // `fn_encargo_editar_datos` es nueva y aún no está en los tipos generados, así
+  // que se castea el nombre. INLINE sobre `sb.rpc` para no perder el `this` de
+  // supabase-js (ver marcarEncargoNoVino).
+  const { error } = await (sb.rpc as unknown as (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ error: unknown }>)('fn_encargo_editar_datos', {
+    p_encargo_id: encargoId,
+    p_cliente: d.cliente,
+    p_telefono: d.telefono ?? undefined,
+    p_fecha_entrega: d.fecha_entrega ?? undefined,
+    p_hora_entrega: d.hora_entrega ?? undefined,
+    p_nota: d.nota ?? undefined,
+  })
+  if (error) throw error
+}
+
 /**
  * Marca el encargo como empacado (o lo desmarca, si alguien se equivocó).
  *

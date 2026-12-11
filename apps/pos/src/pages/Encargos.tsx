@@ -8,6 +8,7 @@ import {
   diasHasta,
   crearEncargo,
   editarEncargo,
+  editarDatosEncargo,
   cobrarEncargo,
   registrarAnticipo,
   marcarEncargoDeViaje,
@@ -216,6 +217,13 @@ export function Encargos() {
   // sirve para las dos cosas.
   const [nuevo, setNuevo] = useState(false)
   const [editando, setEditando] = useState<string | null>(null)
+  // El estado del encargo que se edita. Un 'pagado' solo deja cambiar los DATOS
+  // (nombre, hora, nota); lo que lleva queda bloqueado —cambiarlo es modificar
+  // la venta, que vive en el Historial de la caja—.
+  const [editandoEstado, setEditandoEstado] = useState<Encargo['estado'] | null>(null)
+  // Lo que lleva el encargo que se edita, para enseñarlo en solo lectura cuando
+  // ya está pagado (no se puede cambiar aquí, pero sí verlo).
+  const [itemsEdicion, setItemsEdicion] = useState<Encargo['items']>([])
   const [cliente, setCliente] = useState('')
   const [telefono, setTelefono] = useState('')
   const [paraViaje, setParaViaje] = useState(false)
@@ -302,6 +310,9 @@ export function Encargos() {
     (s, f) => s + (piezas[f.producto_id] ?? 0) * Number(f.precio),
     0,
   )
+  // Editando un encargo YA PAGADO: solo datos (nombre, hora, nota); lo que
+  // lleva va bloqueado.
+  const esEdicionPagada = editandoEstado === 'pagado'
 
   /**
    * **Cobrar el encargo**: se pasa al carrito de la caja, ya precargado.
@@ -420,16 +431,19 @@ export function Encargos() {
     setCliente(''); setTelefono(''); setFecha(''); setHora(''); setNota('')
     setParaViaje(false); setConocido(null)
     setPiezas({}); setBusca(''); setNuevo(false); setEditando(null)
+    setEditandoEstado(null); setItemsEdicion([])
   }
 
   /**
-   * Abre el formulario YA LLENO para corregir un encargo que todavía no se
-   * cobra: el cliente cambió el nombre, la hora, o quiere una pieza más. Carga
-   * lo que tiene el encargo y deja el mismo formulario de apartar en modo
-   * edición. Solo para 'apartado': uno pagado ya tiene venta e inventario.
+   * Abre el formulario YA LLENO para corregir un encargo. En uno 'apartado' se
+   * cambia todo —nombre, hora, piezas, nota—. En uno 'pagado' se cambian solo
+   * los DATOS (nombre, hora, nota): lo que lleva queda bloqueado, porque ya
+   * tiene venta e inventario y cambiarlo es modificar la venta (Historial).
    */
   function abrirEdicion(e: Encargo) {
     setEditando(e.id)
+    setEditandoEstado(e.estado)
+    setItemsEdicion(e.items)
     setCliente(e.cliente)
     setTelefono(e.telefono ?? '')
     setFecha(e.fecha_entrega ?? '')
@@ -465,6 +479,33 @@ export function Encargos() {
   }
 
   async function apartar() {
+    // Un encargo PAGADO solo deja corregir los DATOS (nombre, hora, nota) sin
+    // tocar lo que lleva: la venta ya se registro. Lo que lleva no se recalcula
+    // ni se exige, porque el selector va bloqueado.
+    if (editando && editandoEstado === 'pagado') {
+      if (cliente.trim().length < 2) return
+      setGuardando(true)
+      try {
+        await editarDatosEncargo(sb, editando, {
+          cliente: cliente.trim(),
+          telefono: telefono.trim() || undefined,
+          fecha_entrega: fecha || undefined,
+          hora_entrega: hora.trim() || undefined,
+          nota: nota.trim() || undefined,
+        })
+        await marcarEncargoDeViaje(sb, editando, paraViaje)
+        setAviso(`Datos del encargo de ${cliente.trim()} actualizados.`)
+        limpiar()
+        await cargar(false)
+        setError(null)
+      } catch (e) {
+        setError(mensajeDeError(e))
+      } finally {
+        setGuardando(false)
+      }
+      return
+    }
+
     const items = Object.entries(piezas)
       .filter(([, n]) => n > 0)
       .map(([producto_id, cantidad]) => ({ producto_id, cantidad }))
@@ -719,12 +760,14 @@ export function Encargos() {
         {nuevo && (
           <section className="bg-white rounded-sa shadow-sa-sm p-5 space-y-4">
             <p className="font-display text-xl text-sa-green-ink">
-              {editando ? 'Editar el encargo' : 'Apartar un encargo'}
+              {!editando ? 'Apartar un encargo' : esEdicionPagada ? 'Editar datos del encargo' : 'Editar el encargo'}
             </p>
             <p className="font-body text-sm text-sa-green-ink/60 -mt-2">
-              {editando
-                ? 'Se corrige lo apartado: nombre, fecha, hora, piezas o nota. El folio se sigue asignando hasta que se cobre.'
-                : 'Se separa en almacén. No se descuenta del inventario hasta que se cobre.'}
+              {!editando
+                ? 'Se separa en almacén. No se descuenta del inventario hasta que se cobre.'
+                : esEdicionPagada
+                  ? 'Ya está pagado: aquí cambias el nombre, la hora de entrega, el teléfono o la nota. Para cambiar lo que lleva, usa el Historial de la caja (Modificar / Devolver).'
+                  : 'Se corrige lo apartado: nombre, fecha, hora, piezas o nota. El folio se sigue asignando hasta que se cobre.'}
             </p>
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -788,6 +831,21 @@ export function Encargos() {
               </span>
             </label>
 
+            {esEdicionPagada ? (
+              /* Ya pagado: lo que lleva se ve pero no se cambia aquí. Cambiarlo
+                 toca inventario y corte, así que va por el Historial de la caja. */
+              <div className="rounded-sa border border-sa-green-ink/10 bg-sa-cream-soft px-4 py-3 space-y-1">
+                <p className="font-mono text-[11px] uppercase tracking-wide text-sa-green-ink/55">
+                  Lo que lleva · ya pagado, no se cambia aquí
+                </p>
+                {itemsEdicion.map((it) => (
+                  <p key={it.id} className="font-body text-sm text-sa-green-ink">
+                    {it.cantidad} · {it.producto}
+                  </p>
+                ))}
+              </div>
+            ) : (
+              <>
             <input
               className="w-full px-3 py-2.5 border border-sa-green-ink/15 rounded-sa text-sm"
               placeholder="Buscar sabor…"
@@ -873,6 +931,8 @@ export function Encargos() {
                 )
               })}
             </div>
+              </>
+            )}
 
             <input
               className="w-full px-3 py-2.5 border border-sa-green-ink/15 rounded-sa text-sm"
@@ -883,9 +943,11 @@ export function Encargos() {
 
             <div className="flex items-center justify-between gap-4">
               <p className="font-body text-sm text-sa-green-ink/70">
-                {cuantas > 0
-                  ? `${cuantas} pieza${cuantas === 1 ? '' : 's'} · ${mxn(totalNuevo)}`
-                  : 'Todavía no ha puesto nada'}
+                {esEdicionPagada
+                  ? 'Cambia nombre, hora o nota · ya pagado'
+                  : cuantas > 0
+                    ? `${cuantas} pieza${cuantas === 1 ? '' : 's'} · ${mxn(totalNuevo)}`
+                    : 'Todavía no ha puesto nada'}
               </p>
               <div className="flex items-center gap-2">
                 <button onClick={limpiar} className={`${btn} border border-sa-green-ink/15 text-sa-green-ink`}>
@@ -893,7 +955,7 @@ export function Encargos() {
                 </button>
                 <button
                   onClick={() => void apartar()}
-                  disabled={cuantas === 0 || cliente.trim().length < 2 || guardando}
+                  disabled={guardando || cliente.trim().length < 2 || (!esEdicionPagada && cuantas === 0)}
                   className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-6 py-2.5 rounded-sa font-medium text-sm disabled:opacity-40 transition-colors"
                 >
                   {guardando
@@ -1070,6 +1132,19 @@ export function Encargos() {
                                    de la caja (con PIN de gerencia)—, solo
                                    Entregar, que lo saca de pendientes. */
                                 <>
+                                  {/* Editar un pagado: solo los datos —nombre,
+                                      hora de entrega, nota—. Lo que lleva queda
+                                      bloqueado (cambiarlo es modificar la venta).
+                                      Mata el parche de poner notas «CAMBIO
+                                      HORARIO» en un encargo ya pagado. */}
+                                  <button
+                                    onClick={() => abrirEdicion(e)}
+                                    disabled={ocupado === e.id}
+                                    className={`${btn} border border-sa-green-ink/15 text-sa-green-ink/70`}
+                                    title="Cambiar el nombre, la hora de entrega o la nota de este encargo ya pagado"
+                                  >
+                                    Editar
+                                  </button>
                                   {/* Si el cliente ya pagó pero quiere llevar
                                       algo MÁS: se cobra lo extra como una venta
                                       a su nombre, sin re-abrir el encargo pagado
