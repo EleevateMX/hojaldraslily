@@ -21,19 +21,19 @@ interface Props {
  * dejar el anticipo con tarjeta, no había por dónde. Ahora se elige el método,
  * como en el cobro normal.
  *
- * El dinero se cobra A MANO en su aparato o cuenta —la pinpad de Banorte, la
- * Inbursa, la transferencia— y aquí se **registra**: es el mismo trato que ya
- * tienen Inbursa y transferencia en el cobro del mostrador. Por eso el botón
- * dice «Ya pagó, registrar»: se toca DESPUÉS de cobrar, no antes. El anticipo
- * entra al corte con su método, y el efectivo esperado no se mueve con los que
- * no van al cajón (tarjeta, transferencia, inbursa).
+ * Con **Terminal (tarjeta)** el importe va SOLO a la pinpad de Banorte, igual
+ * que un cobro de mostrador: aparece en la terminal y el cliente pone la
+ * tarjeta. Con **Inbursa** y **transferencia** el dinero se cobra A MANO en su
+ * aparato o cuenta y aquí solo se **registra** (por eso el botón dice «Ya pagó,
+ * registrar»). El anticipo entra al corte con su método, y el efectivo esperado
+ * no se mueve con los que no van al cajón (tarjeta, transferencia, inbursa).
  *
  * Abonar NO da nota (eso es al cubrir el total, desde el carrito) y el servidor
  * acota el monto contra el total del encargo.
  */
-const METODOS: { id: MetodoAnticipo; nombre: string; pista: string; alCajon: boolean }[] = [
+const METODOS: { id: MetodoAnticipo; nombre: string; pista: string; alCajon: boolean; terminal?: boolean }[] = [
   { id: 'efectivo', nombre: 'Efectivo', pista: 'Entra al cajón.', alCajon: true },
-  { id: 'tarjeta', nombre: 'Terminal', pista: 'Cóbralo en la pinpad de Banorte y confirma aquí.', alCajon: false },
+  { id: 'tarjeta', nombre: 'Terminal', pista: 'El importe aparece solo en la pinpad de Banorte; el cliente pone la tarjeta. Igual que un cobro.', alCajon: false, terminal: true },
   { id: 'transferencia', nombre: 'Transferencia', pista: 'Que llegue a la cuenta y confirma aquí.', alCajon: false },
   { id: 'inbursa', nombre: 'Inbursa', pista: 'Cóbralo en la 2ª terminal (Inbursa) y confirma aquí.', alCajon: false },
 ]
@@ -112,7 +112,13 @@ export function ModalAnticipo({ open, cliente, total, yaAnticipado, onClose, onC
             disabled={!puede}
             className="flex-1 bg-sa-green disabled:opacity-40 text-sa-cream py-2.5 rounded-full font-mono text-xs uppercase tracking-wide hover:bg-sa-green-deep"
           >
-            {ocupado ? 'Registrando…' : sel.alCajon ? `Registrar ${mxn(monto)}` : `Ya pagó · registrar ${mxn(monto)}`}
+            {ocupado
+              ? 'Procesando…'
+              : sel.terminal
+                ? `Cobrar ${mxn(monto)} en la terminal`
+                : sel.alCajon
+                  ? `Registrar ${mxn(monto)}`
+                  : `Ya pagó · registrar ${mxn(monto)}`}
           </button>
         </div>
       </div>
