@@ -427,6 +427,7 @@ export function Cobro() {
           modificacion.autorizadoPor,
           canal,
           descuentoTotal(),
+          modificacion.encargoId,
         )
         const folioModif = (await folioDeOrden(sb, r.orden_id)) ?? r.folio
         await sacarTicket(r.orden_id, armarDatosDelTicket(folioModif))

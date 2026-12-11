@@ -482,6 +482,34 @@ export async function editarEncargo(
   if (error) throw error
 }
 
+/** La venta de un encargo pagado, y si se puede modificar (turno actual). */
+export interface OrdenModificable {
+  orden_id: string | null
+  folio: number | null
+  total: number | null
+  modificable: boolean
+  motivo: string | null
+}
+
+/**
+ * Dice si un encargo pagado se puede MODIFICAR (cambiar lo que lleva): su venta
+ * está pagada, no cancelada/modificada y su corte sigue abierto. Devuelve la
+ * orden, folio y total para arrancar la modificación, o el motivo si no se
+ * puede (p. ej. se pagó en otro turno ya cerrado).
+ */
+export async function ordenModificableDeEncargo(
+  sb: ClienteLily,
+  encargoId: string,
+): Promise<OrdenModificable> {
+  const filas = await (sb.rpc as unknown as (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ data: unknown; error: unknown }>)('fn_encargo_orden_modificable', { p_encargo_id: encargoId })
+  if (filas.error) throw filas.error
+  const row = (filas.data as OrdenModificable[] | null)?.[0]
+  return row ?? { orden_id: null, folio: null, total: null, modificable: false, motivo: 'No se pudo consultar.' }
+}
+
 /** Los datos de un encargo que se pueden corregir sin tocar lo que lleva. */
 export interface DatosEncargo {
   cliente: string

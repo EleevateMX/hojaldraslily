@@ -9,6 +9,7 @@ import {
   crearEncargo,
   editarEncargo,
   editarDatosEncargo,
+  ordenModificableDeEncargo,
   cobrarEncargo,
   registrarAnticipo,
   marcarEncargoDeViaje,
@@ -31,11 +32,13 @@ import {
   type MetodoAnticipo,
 } from '@lily/supabase'
 import { SelectorDeHora, type TicketData } from '@lily/ui'
+import { obtenerTerminal } from '@lily/payments'
 import { usePosStore } from '@/store/posStore'
 import { mxn, mensajeDeError, urlDeFoto, medidaDeVenta } from '@lily/utils'
 import { sb } from '@/lib/sb'
 import { sacarTicket } from '@/lib/ticket'
 import { ModalAnticipo } from '@/components/pos/ModalAnticipo'
+import { ModalAutorizacion } from '@/components/pos/ModalAutorizacion'
 
 /**
  * Encargos, desde la caja.
@@ -212,6 +215,15 @@ export function Encargos() {
   // pregunta cuánto y con qué método). Null = cerrado.
   const [anticipoPara, setAnticipoPara] = useState<Encargo | null>(null)
 
+  // El importe que está cobrándose en la pinpad (overlay «Cobra en la
+  // terminal»). Null = no hay cobro en curso. Es para el anticipo con tarjeta.
+  const [enTerminal, setEnTerminal] = useState<number | null>(null)
+
+  // El encargo pagado que se va a MODIFICAR (cambiar lo que lleva): pide el PIN
+  // de gerencia y manda a la caja en modo «Modificando», reusando el camino de
+  // modificar una venta. Null = cerrado.
+  const [modificando, setModificando] = useState<Encargo | null>(null)
+
   // Formulario de apartar / editar. `editando` guarda el id del encargo que se
   // está editando (null = se está apartando uno nuevo): el mismo formulario
   // sirve para las dos cosas.
@@ -247,6 +259,7 @@ export function Encargos() {
   const itemsEnCarrito = usePosStore((x) => x.items)
   const empleado = usePosStore((x) => x.empleado)
   const setNombreCliente = usePosStore((x) => x.setNombreCliente)
+  const setModificacion = usePosStore((x) => x.setModificacion)
 
   const base = import.meta.env.BASE_URL
 
@@ -555,24 +568,75 @@ export function Encargos() {
   }
 
   /**
-   * Registra el anticipo que el modal reunió (monto + método). El dinero ya se
-   * cobró a mano en su aparato/cuenta; esto solo lo mete al corte con su
-   * método. El servidor acota el monto contra el total del encargo.
+   * Registra el anticipo que el modal reunió (monto + método).
+   *
+   * Con TARJETA (Terminal 1, Banorte) el importe va a la PINPAD: aparece en la
+   * terminal, el cliente pone la tarjeta y, al aprobar, el servidor registra el
+   * anticipo por el mismo camino de siempre. Si la terminal no está conectada,
+   * cae al registro manual de antes (se cobra a mano en la pinpad). Efectivo,
+   * Inbursa (Terminal 2) y transferencia se cobran a mano y solo se registran.
    */
   async function confirmarAnticipo(monto: number, metodo: MetodoAnticipo) {
     const e = anticipoPara
     if (!e) return
+
+    if (metodo === 'tarjeta') {
+      setAnticipoPara(null)
+      setEnTerminal(monto)
+      let r
+      try {
+        r = await obtenerTerminal(sb).cobrar({
+          anticipo: { encargo_id: e.id, monto },
+          idempotencyKey: crypto.randomUUID(),
+          empleadoId: empleado?.id ?? null,
+        })
+      } catch (err) {
+        setError(mensajeDeError(err))
+        setEnTerminal(null)
+        return
+      } finally {
+        setEnTerminal(null)
+      }
+      if (r.ok) {
+        setAviso(
+          `${e.cliente} dejó ${mxn(monto)} con terminal.` +
+            (r.modo && r.modo !== 'PRD' ? ` (modo PRUEBA ${r.modo}: no se cobró de verdad)` : '') +
+            ' Entró al corte del turno.',
+        )
+        await cargar(false)
+        setError(null)
+      } else if (r.estado === 'no_configurado') {
+        // La terminal no está conectada: se registra como antes y se cobra a mano.
+        try {
+          const acumulado = await registrarAnticipo(sb, e.id, monto, 'tarjeta')
+          setAviso(
+            `La terminal no está conectada: cobra ${mxn(monto)} en la pinpad a mano. ` +
+              `Quedó registrado (lleva ${mxn(acumulado)} de ${mxn(e.total)}).`,
+          )
+          await cargar(false)
+          setError(null)
+        } catch (err) {
+          setError(mensajeDeError(err))
+        }
+      } else {
+        // Rechazada / sin respuesta / error: se enseña tal cual, no se registra.
+        setError(r.mensaje)
+      }
+      return
+    }
+
+    // Efectivo / Inbursa / transferencia: el dinero ya se cobró a mano en su
+    // aparato o cuenta; esto solo lo mete al corte con su método. El servidor
+    // acota el monto contra el total del encargo.
     setOcupado(e.id)
     try {
       const acumulado = await registrarAnticipo(sb, e.id, monto, metodo)
       const comoPago =
         metodo === 'efectivo'
           ? 'en efectivo'
-          : metodo === 'tarjeta'
-            ? 'con terminal'
-            : metodo === 'inbursa'
-              ? 'con Inbursa'
-              : 'por transferencia'
+          : metodo === 'inbursa'
+            ? 'con Inbursa'
+            : 'por transferencia'
       setAviso(
         `${e.cliente} dejó ${mxn(monto)} ${comoPago}. Lleva ${mxn(acumulado)} de ${mxn(e.total)} ` +
           `y entró al corte del turno.`,
@@ -584,6 +648,37 @@ export function Encargos() {
       setError(mensajeDeError(err))
     } finally {
       setOcupado(null)
+    }
+  }
+
+  /**
+   * Modificar un encargo PAGADO (cambiar lo que lleva): pide el PIN de gerencia,
+   * verifica que su venta sea modificable (del turno actual) y manda a la caja
+   * en modo «Modificando», reusando el camino de modificar una venta. Al cobrar
+   * la nueva, el servidor re-liga el encargo a la orden nueva. Si se pagó en un
+   * turno ya cerrado, no se puede: se avisa y se manda a usar devolución.
+   */
+  async function autorizarModificacion(_nombre: string, jefeId: string) {
+    const e = modificando
+    if (!e) return
+    setModificando(null)
+    try {
+      const d = await ordenModificableDeEncargo(sb, e.id)
+      if (!d.modificable || !d.orden_id) {
+        setError(d.motivo ?? 'Ese encargo no se puede modificar.')
+        return
+      }
+      limpiarOrden()
+      setModificacion({
+        ordenVieja: d.orden_id,
+        folioVieja: d.folio ?? 0,
+        credito: Number(d.total ?? 0),
+        autorizadoPor: jefeId,
+        encargoId: e.id,
+      })
+      navigate('/')
+    } catch (err) {
+      setError(mensajeDeError(err))
     }
   }
 
@@ -1157,6 +1252,20 @@ export function Encargos() {
                                   >
                                     Agregar más
                                   </button>
+                                  {/* Modificar: cambiar LO QUE LLEVA de un
+                                      encargo ya pagado (quitar, cambiar, más).
+                                      Pide PIN de gerencia y reusa el camino de
+                                      modificar una venta: cancela la vieja, arma
+                                      la nueva y cobra la diferencia. Solo del
+                                      turno actual. */}
+                                  <button
+                                    onClick={() => setModificando(e)}
+                                    disabled={ocupado === e.id}
+                                    className={`${btn} border border-sa-green-ink/15 text-sa-green-ink/70`}
+                                    title="Cambiar lo que lleva este encargo ya pagado (quitar, cambiar, agregar): cobra la diferencia con PIN de gerencia"
+                                  >
+                                    Modificar
+                                  </button>
                                   <button
                                     onClick={() => void entregar(e)}
                                     disabled={ocupado === e.id}
@@ -1266,6 +1375,32 @@ export function Encargos() {
         onClose={() => setAnticipoPara(null)}
         onCobrar={(monto, metodo) => void confirmarAnticipo(monto, metodo)}
       />
+
+      {/* PIN de gerencia para modificar un encargo pagado. Al autorizar, manda a
+          la caja en modo «Modificando». */}
+      <ModalAutorizacion
+        open={modificando !== null}
+        accion={`modificar el encargo de ${modificando?.cliente ?? ''}`}
+        onClose={() => setModificando(null)}
+        onAutorizado={(nombre, jefeId) => void autorizarModificacion(nombre, jefeId)}
+      />
+
+      {/* Cobrando el anticipo en la pinpad: el importe ya está en la terminal.
+          No se cierra esta pantalla hasta que la terminal conteste. */}
+      {enTerminal != null && (
+        <div className="fixed inset-0 z-50 bg-sa-green-deep flex flex-col items-center justify-center gap-5 px-8 text-sa-cream text-center">
+          <svg className="animate-spin w-14 h-14 text-sa-cream/70" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+            <circle className="opacity-20" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+            <path className="opacity-80" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+          </svg>
+          <p className="font-display text-4xl leading-tight">Cobra en la terminal</p>
+          <p className="font-display text-6xl">{mxn(enTerminal)}</p>
+          <p className="font-body text-base text-sa-cream/70 max-w-sm">
+            El anticipo ya está en la pinpad de Banorte: acerca, inserta o desliza la
+            tarjeta. No cierres esta pantalla hasta que conteste.
+          </p>
+        </div>
+      )}
     </div>
   )
 }

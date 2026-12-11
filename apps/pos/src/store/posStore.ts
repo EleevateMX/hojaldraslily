@@ -98,8 +98,11 @@ interface PosStore {
    * el cajero rearma el ticket y al cobrar se cobra solo la diferencia contra
    * `credito` (lo que ya había pagado). `autorizadoPor` es el gerente del PIN.
    */
-  modificacion: { ordenVieja: string; folioVieja: number; credito: number; autorizadoPor: string } | null
-  setModificacion: (m: { ordenVieja: string; folioVieja: number; credito: number; autorizadoPor: string } | null) => void
+  // `encargoId` va cuando lo que se modifica es la venta de un ENCARGO: al
+  // cobrar la nueva, el servidor re-liga el encargo a ella y actualiza sus
+  // items. Ausente = modificación normal de mostrador (Historial).
+  modificacion: { ordenVieja: string; folioVieja: number; credito: number; autorizadoPor: string; encargoId?: string } | null
+  setModificacion: (m: { ordenVieja: string; folioVieja: number; credito: number; autorizadoPor: string; encargoId?: string } | null) => void
 
   /**
    * Nombre opcional para el ticket de mostrador —«¿a nombre de quién?»—, para

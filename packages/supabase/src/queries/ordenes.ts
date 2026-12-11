@@ -214,6 +214,9 @@ export async function cobrarModificacion(
   autorizadoPor: string,
   canal: 'pos' | 'rappi' = 'pos',
   descuento = 0,
+  // Cuando la venta modificada es la de un encargo: el servidor re-liga el
+  // encargo a la orden nueva y actualiza sus items.
+  encargoId?: string,
 ): Promise<ResultadoModificacion> {
   const filas = await rpc<ResultadoModificacion[]>(sb, 'fn_cobrar_modificacion', {
     p_orden_vieja: ordenVieja,
@@ -222,6 +225,7 @@ export async function cobrarModificacion(
     p_autorizado_por: autorizadoPor,
     p_canal: canal,
     p_descuento: descuento,
+    p_encargo_id: encargoId ?? undefined,
   })
   return filas[0]
 }
