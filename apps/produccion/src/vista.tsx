@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   diasHasta,
   horaEn12h,
@@ -33,22 +33,87 @@ function faltaDe(i: ItemDeProduccion): number {
 }
 
 /**
- * Cuántas masas le quedan a la mesa, en grande.
+ * Teclado grande para escribir cuántas masas quedan.
+ *
+ * Antes se escribía con `window.prompt`, que en la pantalla táctil de la mesa
+ * sacaba el teclado de Windows (o nada, si no hay teclado). La mesa la usan
+ * personas de 45 años para arriba con las manos en la masa: aquí van números
+ * de 80 px, una pregunta escrita en grande y dos botones claros.
+ */
+export function TecladoDeMasas({
+  sabor,
+  valor,
+  onGuardar,
+  onCerrar,
+}: {
+  sabor: string
+  valor: number | null
+  onGuardar: (masas: number | null) => void
+  onCerrar: () => void
+}) {
+  const [texto, setTexto] = useState(valor === null ? '' : String(valor))
+  // El primer número que se toca REEMPLAZA al que estaba: quien ve «3» y
+  // toca «5» quiere decir cinco, no treinta y cinco.
+  const [nuevo, setNuevo] = useState(true)
+  const tecla = 'h-20 rounded-sa-lg font-display text-4xl active:scale-95 transition-transform'
+  function poner(d: string) {
+    setTexto((t) => (nuevo || t === '0' ? d : t.length >= 3 ? t : t + d))
+    setNuevo(false)
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-sa-green-ink/60 grid place-items-center p-4" onClick={onCerrar}>
+      <div className="bg-sa-cream-soft rounded-sa-lg shadow-sa w-full max-w-md p-7" onClick={(e) => e.stopPropagation()}>
+        <p className="font-body text-xl text-sa-green-ink/70 text-center">{sabor}</p>
+        <p className="font-display text-3xl text-sa-green-ink text-center mt-1">¿Cuántas masas te quedan?</p>
+        <p className="font-display text-7xl text-center text-[#8a5a22] my-5 h-20 tabular-nums">{texto === '' ? '—' : texto}</p>
+        <div className="grid grid-cols-3 gap-3">
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+            <button key={d} onClick={() => poner(d)} className={`${tecla} bg-white text-sa-green-ink border-2 border-sa-banana/40`}>
+              {d}
+            </button>
+          ))}
+          <button onClick={() => { setTexto(''); setNuevo(false) }} className={`${tecla} bg-sa-cream-warm text-sa-green-ink text-2xl`}>
+            Borrar
+          </button>
+          <button onClick={() => poner('0')} className={`${tecla} bg-white text-sa-green-ink border-2 border-sa-banana/40`}>
+            0
+          </button>
+          <button onClick={() => { setTexto((t) => t.slice(0, -1)); setNuevo(false) }} className={`${tecla} bg-sa-cream-warm text-sa-green-ink`} aria-label="Quitar el último número">
+            ⌫
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-3 mt-5">
+          <button onClick={onCerrar} className="h-16 rounded-sa-lg border-2 border-sa-green-ink/20 font-display text-2xl text-sa-green-ink">
+            Cancelar
+          </button>
+          <button
+            onClick={() => onGuardar(texto === '' ? null : Number(texto))}
+            className="h-16 rounded-sa-lg bg-sa-mint text-white font-display text-2xl active:scale-95 transition-transform"
+          >
+            Guardar
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * ① Las masas que le quedan a la mesa.
  *
  * Lo **teclea producción**, no lo calcula el sistema: una masa no rinde
- * siempre los mismos moldes y quien la está amasando lo sabe mejor que
- * cualquier cuenta. Sirve para contestar lo único que se pregunta a media
- * mañana en esa mesa — «¿alcanza para lo que falta?».
+ * siempre los mismos moldes y quien la amasa lo sabe mejor que cualquier
+ * cuenta. Sin apuntar se lee **«—»** y no «0» (§4): la ausencia de un dato no
+ * es un cero.
  *
- * Sin apuntar se lee **«—»** y no «0», que es la misma regla de
- * `paquetes_posibles = null` (§4): la ausencia de un dato no es un cero.
+ * 14/12/26 — La casa pidió que fuera «muy intuitivo, tipo: aquí colocas la
+ * masa que queda», porque la mesa la usan personas de 45+. Por eso lleva su
+ * número de paso, la instrucción escrita, y cada botón dice con palabras lo
+ * que hace («Se acabó una», «Llegó una») en vez de un − y un + sueltos.
  *
  * Se pone en carmín cuando queda **una o ninguna** y al sabor todavía le
  * faltan moldes: es el aviso de «hay que amasar» antes de quedarse parados.
- *
- * Los botones son −/+ y el número se **toca para teclearlo**: ajustar de uno
- * en uno es el gesto de la mesa, pero al empezar el día se escribe «8» de
- * golpe y no se toca «+» ocho veces.
  */
 export function Masas({
   item,
@@ -59,81 +124,158 @@ export function Masas({
   ocupado: boolean
   onApuntar: (masas: number | null) => void
 }) {
-  function teclear() {
-    const r = window.prompt(
-      `¿Cuántas masas quedan de ${item.sabor}?\n(vacío = borrar la cuenta)`,
-      item.masas === null ? '' : String(item.masas),
-    )
-    if (r === null) return
-    const limpio = r.trim()
-    if (limpio === '') return onApuntar(null)
-    const n = Number(limpio)
-    if (!Number.isFinite(n) || n < 0) return
-    onApuntar(Math.floor(n))
-  }
-
+  const [teclado, setTeclado] = useState(false)
   const sinDato = item.masas === null
   const alerta = !sinDato && item.masas! <= 1 && faltaDe(item) > 0
-  const tono = alerta ? 'text-sa-green-deep' : 'text-[#8a5a22]'
+  const color = alerta ? 'text-sa-green-deep' : 'text-[#8a5a22]'
   const boton = [
-    'w-14 h-14 shrink-0 rounded-sa border-2 bg-white font-display text-3xl leading-none',
-    'active:scale-95 transition-transform disabled:opacity-25',
-    alerta ? 'border-sa-green-deep/40 text-sa-green-deep' : 'border-sa-banana/50 text-[#8a5a22]',
+    'flex flex-col items-center justify-center w-24 h-20 shrink-0 rounded-sa-lg border-2 bg-white',
+    'active:scale-95 transition-transform disabled:opacity-30',
+    alerta ? 'border-sa-green-deep/40 text-sa-green-deep' : 'border-sa-banana/60 text-[#8a5a22]',
   ].join(' ')
 
   return (
     <div
       className={[
-        'flex items-center justify-between gap-2 rounded-sa-lg border-2 px-2.5 py-2',
-        alerta
-          ? 'border-sa-green-deep bg-sa-green-deep/[0.06]'
-          : sinDato
-            ? 'border-dashed border-sa-green-ink/25 bg-sa-cream-soft'
-            : 'border-sa-banana bg-sa-cream-soft',
+        'rounded-sa-lg border-2 p-3 h-full',
+        alerta ? 'border-sa-green-deep bg-sa-green-deep/[0.06]' : 'border-sa-banana bg-sa-cream-soft',
       ].join(' ')}
     >
-      <button
-        disabled={ocupado || sinDato || item.masas! <= 0}
-        onClick={() => onApuntar(item.masas! - 1)}
-        className={boton}
-        title="Se gastó una masa"
-        aria-label="Se gastó una masa"
-      >
-        −
-      </button>
-      <button disabled={ocupado} onClick={teclear} className="flex-1 text-center disabled:opacity-50" title="Teclear cuántas quedan">
-        <span className={['block font-display text-5xl leading-none tabular-nums', sinDato ? 'text-sa-green-ink/40' : tono].join(' ')}>
-          {sinDato ? '—' : item.masas}
-        </span>
-        <span className={['block font-mono text-[10px] uppercase tracking-wide mt-1', sinDato ? 'text-sa-green-ink/50' : tono].join(' ')}>
-          {sinDato
-            ? 'toca para apuntar'
-            : alerta
-              ? item.masas === 0
-                ? '¡no quedan masas!'
-                : '¡queda 1 masa!'
-              : `masa${item.masas === 1 ? '' : 's'} queda${item.masas === 1 ? '' : 'n'}`}
-        </span>
-      </button>
-      <button
-        disabled={ocupado}
-        onClick={() => onApuntar((item.masas ?? 0) + 1)}
-        className={boton}
-        title="Llegó otra masa"
-        aria-label="Llegó otra masa"
-      >
-        +
-      </button>
+      <p className={['font-display text-xl leading-tight', alerta ? 'text-sa-green-deep' : 'text-sa-green-ink'].join(' ')}>
+        ① Aquí pones las masas que te quedan
+      </p>
+      <div className="flex items-center gap-3 mt-2">
+        <button
+          disabled={ocupado || sinDato || item.masas! <= 0}
+          onClick={() => onApuntar(item.masas! - 1)}
+          className={boton}
+        >
+          <span className="font-display text-4xl leading-none">−</span>
+          <span className="font-body text-sm font-semibold mt-1">Se acabó una</span>
+        </button>
+        <button
+          disabled={ocupado}
+          onClick={() => setTeclado(true)}
+          className="flex-1 min-w-0 text-center rounded-sa-lg py-1 hover:bg-white/60 disabled:opacity-50"
+        >
+          <span className={['block font-display text-6xl leading-none tabular-nums', sinDato ? 'text-sa-green-ink/35' : color].join(' ')}>
+            {sinDato ? '—' : item.masas}
+          </span>
+          <span className={['block font-body text-base font-semibold mt-1', sinDato ? 'text-sa-green-ink/60' : color].join(' ')}>
+            {sinDato
+              ? 'Toca aquí para escribir'
+              : alerta
+                ? item.masas === 0
+                  ? '¡Ya no hay masa! Hay que amasar'
+                  : '¡Queda 1! Hay que amasar'
+                : `masa${item.masas === 1 ? '' : 's'}`}
+          </span>
+        </button>
+        <button disabled={ocupado} onClick={() => onApuntar((item.masas ?? 0) + 1)} className={boton}>
+          <span className="font-display text-4xl leading-none">+</span>
+          <span className="font-body text-sm font-semibold mt-1">Llegó una</span>
+        </button>
+      </div>
+      {teclado && (
+        <TecladoDeMasas
+          sabor={item.sabor}
+          valor={item.masas}
+          onCerrar={() => setTeclado(false)}
+          onGuardar={(m) => {
+            setTeclado(false)
+            onApuntar(m)
+          }}
+        />
+      )}
     </div>
   )
 }
 
 /**
- * Un renglón: un sabor de una orden.
+ * ② Los panes que se llevan hechos.
  *
- * En el monitor de la mesa va en una sola fila ancha (foto · sabor · cuánto
- * falta · masas · botones); en una pantalla angosta se parte en dos sin
- * perder ninguna de las cuatro cosas.
+ * Cada vez que la mesa termina un molde toca **«+ Hice 1 molde»** y eso lo
+ * ven al momento gerencia (Admin → Producción) y Empaque (que sabe que su pan
+ * ya viene). Va con palabras y en grande por la misma razón que las masas.
+ */
+export function PanesHechos({
+  item,
+  ocupado,
+  onMarcar,
+}: {
+  item: ItemDeProduccion
+  ocupado: boolean
+  onMarcar: (armados: number) => void
+}) {
+  const falta = faltaDe(item)
+  const listo = falta === 0
+  // No se puede desarmar lo que ya se fue al horno o ya salió de él.
+  const piso = item.enHorno + item.horneados
+  const unidad = item.unidad === 'pieza' ? 'pieza' : 'molde'
+  const plural = (n: number) => `${n} ${unidad}${n === 1 ? '' : 's'}`
+  const pct = item.moldes > 0 ? Math.min(100, Math.round((item.armados / item.moldes) * 100)) : 0
+
+  return (
+    <div
+      className={[
+        'rounded-sa-lg border-2 p-3 h-full',
+        listo ? 'border-sa-mint/50 bg-sa-mint/[0.08]' : 'border-sa-green/25 bg-white',
+      ].join(' ')}
+    >
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="font-display text-xl leading-tight text-sa-green-ink">② Producción de panes</p>
+        <p className={['font-display text-3xl leading-none tabular-nums', listo ? 'text-sa-mint' : 'text-sa-green-ink'].join(' ')}>
+          {item.armados}
+          <span className="text-xl text-sa-green-ink/45"> de {plural(item.moldes)}</span>
+        </p>
+      </div>
+      <div className="h-2.5 rounded-full bg-sa-green-ink/10 overflow-hidden mt-2">
+        <div className={['h-full transition-all', listo ? 'bg-sa-mint' : 'bg-sa-green'].join(' ')} style={{ width: `${pct}%` }} />
+      </div>
+
+      {listo ? (
+        <p className="font-display text-2xl text-sa-mint mt-3 text-center">✓ Terminado · ya lo ve gerencia y empaque</p>
+      ) : (
+        <div className="grid grid-cols-[1fr_auto] gap-2 mt-3">
+          <button
+            disabled={ocupado}
+            onClick={() => onMarcar(item.armados + 1)}
+            className="h-16 rounded-sa-lg bg-sa-green text-sa-cream font-display text-2xl active:scale-95 transition-transform disabled:opacity-40"
+          >
+            + Hice 1 {unidad}
+          </button>
+          {/* «Terminé todos» evita sumar a mano hasta el número pedido, que
+              es lo que se hace 9 de cada 10 veces. */}
+          <button
+            disabled={ocupado}
+            onClick={() => onMarcar(item.moldes)}
+            className="h-16 px-5 rounded-sa-lg bg-sa-green-deep text-sa-cream font-display text-xl active:scale-95 transition-transform disabled:opacity-40"
+          >
+            Terminé todos
+          </button>
+        </div>
+      )}
+      <div className="flex items-center justify-between gap-3 mt-2">
+        <p className="font-body text-base text-sa-green-ink/70">
+          {listo ? '' : `Faltan ${plural(falta)}`}
+          {item.enHorno > 0 && ` · ${item.enHorno} en el horno`}
+          {item.horneados > 0 && ` · ${item.horneados} ya ${item.horneados === 1 ? 'salió' : 'salieron'}`}
+        </p>
+        <button
+          disabled={ocupado || item.armados <= piso}
+          onClick={() => onMarcar(Math.max(piso, item.armados - 1))}
+          className="shrink-0 font-body text-sm text-sa-green-ink/55 underline decoration-dotted px-2 py-1 disabled:hidden"
+        >
+          Me equivoqué, quitar 1
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Un sabor de una orden: quién es y para cuándo a la izquierda, y los dos
+ * pasos (① masas, ② panes) uno junto al otro. En pantalla angosta se apilan.
  */
 export function Fila({
   item,
@@ -151,124 +293,53 @@ export function Fila({
   onApuntarMasas: (masas: number | null) => void
 }) {
   const foto = urlDeFoto(item.imagen_url, import.meta.env.BASE_URL)
-  const falta = faltaDe(item)
-  const listo = falta === 0
-  // No se puede desarmar lo que ya se fue al horno o ya salió de él.
-  const piso = item.enHorno + item.horneados
-  // Un molde de guayaba y una rosca se cuentan distinto, y los botones
-  // tienen que decirlo.
-  const unidad = item.unidad === 'pieza' ? 'pieza' : 'molde'
-  const pct = item.moldes > 0 ? Math.min(100, Math.round((item.armados / item.moldes) * 100)) : 0
-
-  // La hora manda: es lo que decide qué se arma primero. Lo que se pasó va
-  // en carmín profundo, el color de la alarma de la casa (§4). Solo se pasa
-  // lo que FALTA: un renglón terminado a las 12:05 ya no es problema.
+  const listo = faltaDe(item) === 0
+  // Lo que se pasó va en carmín profundo, el color de la alarma de la casa
+  // (§4). Solo se pasa lo que FALTA: lo terminado a las 12:05 ya no es problema.
   const min = minutosDeHora(orden.hora_objetivo)
   const ahoraMin = ahora.getHours() * 60 + ahora.getMinutes()
-  const tarde = min !== null && !listo && diasHasta(orden.fecha, ahora) <= 0 && (diasHasta(orden.fecha, ahora) < 0 || ahoraMin > min)
+  const dias = diasHasta(orden.fecha, ahora)
+  const tarde = min !== null && !listo && (dias < 0 || (dias === 0 && ahoraMin > min))
 
   return (
     <div
       className={[
-        'rounded-sa-lg border-2 p-4 grid gap-x-5 gap-y-3 items-center',
-        'grid-cols-[auto_1fr] xl:grid-cols-[4.5rem_minmax(0,1fr)_11rem_15rem_17rem]',
-        listo ? 'bg-sa-mint/[0.07] border-sa-mint/35' : tarde ? 'bg-white border-sa-green-deep/40' : 'bg-white border-sa-green-ink/[0.08]',
+        'rounded-sa-lg border-2 p-4 grid gap-4 items-stretch',
+        'grid-cols-1 lg:grid-cols-[minmax(15rem,1fr)_minmax(0,1.15fr)_minmax(0,1.15fr)]',
+        listo ? 'bg-sa-mint/[0.05] border-sa-mint/30' : tarde ? 'bg-white border-sa-green-deep/50' : 'bg-white border-sa-green-ink/[0.08]',
       ].join(' ')}
     >
-      {foto ? (
-        <img src={foto} alt="" className="w-16 h-16 xl:w-[4.5rem] xl:h-[4.5rem] object-contain" />
-      ) : (
-        <div className="w-16 h-16 xl:w-[4.5rem] xl:h-[4.5rem] rounded-sa bg-sa-cream-warm" />
-      )}
-
-      <div className="min-w-0">
-        <p className="font-display text-2xl xl:text-[1.75rem] leading-tight text-sa-green-ink">{item.sabor}</p>
-        <p className="font-mono text-[11px] uppercase tracking-wide text-sa-green-ink/50 mt-0.5">
-          {/* En piezas no se escribe «moldes de 48»: una rosca no sale de un
-              molde, y anunciarle uno es anunciar cuadros que no existen. */}
-          {item.unidad === 'pieza' ? 'se cuenta por piezas' : `moldes de ${item.molde ?? 48} cuadros`}
-        </p>
-        <div className="flex flex-wrap gap-1.5 mt-1.5">
+      <div className="flex items-center gap-4 min-w-0">
+        {foto ? (
+          <img src={foto} alt="" className="w-20 h-20 object-contain shrink-0" />
+        ) : (
+          <div className="w-20 h-20 rounded-sa bg-sa-cream-warm shrink-0" />
+        )}
+        <div className="min-w-0">
+          <p className="font-display text-3xl leading-tight text-sa-green-ink">{item.sabor}</p>
+          <p className="font-body text-base text-sa-green-ink/60 mt-0.5">
+            {/* En piezas no se escribe «moldes de 48»: una rosca no sale de un molde. */}
+            {item.unidad === 'pieza' ? 'Se cuenta por piezas' : `Moldes de ${item.molde ?? 48} cuadros`}
+          </p>
           {orden.hora_objetivo && (
-            <span
+            <p
               className={[
-                'font-body text-xs rounded-full px-2.5 py-0.5',
-                tarde ? 'bg-sa-green-deep text-sa-cream' : listo ? 'bg-sa-cream-warm' : 'bg-sa-green/10 text-sa-green-deep',
+                'inline-block font-display text-lg rounded-full px-3 py-0.5 mt-1.5',
+                tarde ? 'bg-sa-green-deep text-sa-cream' : 'bg-sa-green/10 text-sa-green-deep',
               ].join(' ')}
             >
               {tarde ? 'Se pasó de las ' : 'Para las '}
               {horaEn12h(orden.hora_objetivo)}
-            </span>
+            </p>
           )}
-          <span className="font-body text-xs rounded-full px-2.5 py-0.5 bg-sa-blueberry/15 text-[#5d4470]">
+          <p className="font-body text-sm text-sa-green-ink/50 mt-1">
             Orden #{orden.folio}
-          </span>
-          {item.enHorno > 0 && (
-            <span className="font-body text-xs rounded-full px-2.5 py-0.5 bg-sa-banana/20 text-[#8a5a22]">
-              {item.enHorno} en el horno
-            </span>
-          )}
-          {item.horneados > 0 && (
-            <span className="font-body text-xs rounded-full px-2.5 py-0.5 bg-sa-mint/15 text-sa-mint">
-              {item.horneados} ya {item.horneados === 1 ? 'salió' : 'salieron'}
-            </span>
-          )}
-          {orden.nota && (
-            <span className="font-body text-xs rounded-full px-2.5 py-0.5 bg-sa-cream-warm truncate max-w-[16rem]" title={orden.nota}>
-              {orden.nota}
-            </span>
-          )}
+            {orden.nota ? ` · ${orden.nota}` : ''}
+          </p>
         </div>
       </div>
-
-      {/* Cuánto falta: el número que se busca de lejos. */}
-      <div className="col-span-2 xl:col-span-1 text-center">
-        <p className={['font-display text-5xl leading-none tabular-nums', listo ? 'text-sa-mint' : 'text-sa-green-ink'].join(' ')}>
-          {item.armados}
-          <span className="text-2xl text-sa-green-ink/35"> / {item.moldes}</span>
-        </p>
-        <p className="font-mono text-[11px] uppercase tracking-wide text-sa-green-ink/50 mt-1">
-          {listo ? '✓ todo armado' : `faltan ${falta} ${unidad}${falta === 1 ? '' : 's'}`}
-        </p>
-        {!listo && (
-          <div className="h-2 rounded-full bg-sa-green-ink/10 overflow-hidden mt-2 mx-auto max-w-[11rem]">
-            <div className="h-full bg-sa-green transition-all" style={{ width: `${pct}%` }} />
-          </div>
-        )}
-      </div>
-
-      <div className="col-span-2 xl:col-span-1">
-        <Masas item={item} ocupado={ocupado} onApuntar={onApuntarMasas} />
-      </div>
-
-      <div className="col-span-2 xl:col-span-1">
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            disabled={ocupado || listo}
-            onClick={() => onMarcar(item.armados + 1)}
-            className="h-14 rounded-sa bg-sa-green text-sa-cream font-display text-xl active:scale-95 transition-transform disabled:opacity-30"
-          >
-            +1 {unidad}
-          </button>
-          {/* «Ya está» evita sumar a mano hasta el número pedido, que es lo
-              que se hace 9 de cada 10 veces. */}
-          <button
-            disabled={ocupado || listo}
-            onClick={() => onMarcar(item.moldes)}
-            className="h-14 rounded-sa bg-sa-green-deep text-sa-cream font-display text-xl active:scale-95 transition-transform disabled:opacity-30"
-          >
-            Ya está
-          </button>
-        </div>
-        <button
-          disabled={ocupado || item.armados <= piso}
-          onClick={() => onMarcar(Math.max(piso, item.armados - 1))}
-          className="mt-1.5 w-full font-mono text-[11px] uppercase tracking-wide text-sa-green-ink/45 hover:text-sa-green-deep py-1 disabled:opacity-0"
-          title="Me pasé, quitar uno"
-        >
-          − Me pasé, quitar uno
-        </button>
-      </div>
+      <Masas item={item} ocupado={ocupado} onApuntar={onApuntarMasas} />
+      <PanesHechos item={item} ocupado={ocupado} onMarcar={onMarcar} />
     </div>
   )
 }
@@ -346,8 +417,9 @@ export function ParaQueHora({ encargos, ahora = new Date() }: { encargos: Encarg
         </div>
       )}
       <p className="mt-5 font-body text-sm text-sa-green-ink/70 bg-white rounded-sa px-3 py-2.5 border border-dashed border-sa-green-ink/20">
-        <b>Masas:</b> el número lo pone la mesa con − y +, o tocándolo para escribirlo. Si queda una o ninguna y al
-        sabor todavía le faltan moldes, el recuadro se pone en carmín: hay que amasar.
+        <b>Cómo se usa:</b> ① escribe cuántas masas te quedan (toca el número). ② Cada vez que termines un molde, toca
+        «+ Hice 1 molde»: gerencia y empaque lo ven al momento. Si queda una masa o ninguna, el recuadro se pone en
+        carmín: hay que amasar.
       </p>
     </aside>
   )
@@ -585,4 +657,14 @@ function tituloDeFecha(fecha: string, hoy: Date): string {
   if (d === 1) return `Mañana · ${largo}`
   if (d < 0) return `Se quedó · ${largo}`
   return conMayuscula
+}
+
+/** La confirmación grande de abajo: «Guardado: Fiesta, quedan 2 masas». */
+export function Hecho({ texto }: { texto: string }) {
+  return (
+    <div className="fixed left-1/2 -translate-x-1/2 bottom-8 z-40 bg-sa-mint text-white rounded-sa-lg shadow-sa px-8 py-4 flex items-center gap-4 max-w-[90vw]">
+      <span className="font-display text-4xl leading-none">✓</span>
+      <p className="font-display text-2xl leading-tight">{texto}</p>
+    </div>
+  )
 }

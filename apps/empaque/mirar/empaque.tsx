@@ -13,7 +13,7 @@
  * sin hora, lo de mañana temprano y lo de otros días.
  */
 import { createRoot } from 'react-dom/client'
-import { Tablero, Pantalla, columnasDeEmpaque, esDeHoy } from '../src/vista'
+import { Tablero, Pantalla, ComoVaProduccion, columnasDeEmpaque, esDeHoy } from '../src/vista'
 import type { Encargo, ItemDeProduccion, OrdenDeProduccion } from '@lily/supabase'
 import '../src/index.css'
 
@@ -79,15 +79,15 @@ const encargos: Encargo[] = [
 ]
 
 let n = 0
-const it = (sabor: string, horneados: number): ItemDeProduccion => ({
+const it = (sabor: string, horneados: number, armados = 4, enHorno = 0): ItemDeProduccion => ({
   id: String(++n),
   sabor,
   imagen_url: null,
   moldes: 4,
   unidad: 'molde',
   molde: 48,
-  armados: 4,
-  enHorno: 0,
+  armados,
+  enHorno,
   horneados,
   masas: null,
   terminado_por: null,
@@ -104,7 +104,7 @@ const ordenes: OrdenDeProduccion[] = [
     hora_objetivo: '11:00',
     creada_por: null,
     created_at: '',
-    items: [it('Jamón y Queso', 3), it('Hawaiana', 2), it('Fiesta', 0), it('Rosca de Anís', 0)],
+    items: [it('Jamón y Queso', 3), it('Hawaiana', 2), it('Fiesta', 0, 2, 0), it('Rosca de Anís', 0, 0, 0)],
   },
 ]
 
@@ -120,6 +120,7 @@ createRoot(document.getElementById('root')!).render(
     total={deHoy.length}
     error={null}
     onSalir={() => {}}
+    franja={<ComoVaProduccion ordenes={ordenes} ahora={ahora} />}
   >
     <Tablero encargos={encargos} ordenes={ordenes} ahora={ahora} ocupado={null} onEmpacar={() => {}} />
   </Pantalla>,

@@ -16,7 +16,7 @@ import {
 } from '@lily/supabase'
 import { CandadoDeEstacion } from '@lily/ui'
 import { mensajeDeError, crearPaciencia } from '@lily/utils'
-import { Mesa, Pantalla } from './vista'
+import { Mesa, Pantalla, Hecho } from './vista'
 import { sb } from './lib/sb'
 
 /**
@@ -64,6 +64,15 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState<string | null>(null)
   const [ahora, setAhora] = useState(() => new Date())
+  // La confirmación grande de abajo: a quien toca un botón con las manos en
+  // la masa le hace falta ver que SÍ se guardó, en palabras.
+  const [hecho, setHecho] = useState<string | null>(null)
+  const quitarAviso = useRef<ReturnType<typeof setTimeout> | null>(null)
+  function avisar(texto: string) {
+    setHecho(texto)
+    if (quitarAviso.current) clearTimeout(quitarAviso.current)
+    quitarAviso.current = setTimeout(() => setHecho(null), 4000)
+  }
 
   useEffect(() => {
     void (async () => {
@@ -131,6 +140,11 @@ export default function App() {
     )
     try {
       await apuntarMasas(sb, item.id, masas)
+      avisar(
+        masas === null
+          ? `${item.sabor}: se borró la cuenta de masas`
+          : `Guardado: ${item.sabor}, ${masas === 1 ? 'queda 1 masa' : `quedan ${masas} masas`}`,
+      )
     } catch (e) {
       setError(mensajeDeError(e))
     } finally {
@@ -151,6 +165,8 @@ export default function App() {
     )
     try {
       await armarMoldes(sb, item.id, moldes)
+      const u = item.unidad === 'pieza' ? 'pieza' : 'molde'
+      avisar(`${item.sabor}: van ${moldes} de ${item.moldes} ${u}s. Ya lo ven gerencia y empaque.`)
     } catch (e) {
       setError(mensajeDeError(e))
     } finally {
@@ -205,6 +221,7 @@ export default function App() {
           onApuntarMasas={(i, m) => void apuntar(i, m)}
         />
       )}
+      {hecho && <Hecho texto={hecho} />}
     </Pantalla>
   )
 }

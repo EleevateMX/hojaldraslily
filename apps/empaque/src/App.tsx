@@ -14,7 +14,7 @@ import {
 } from '@lily/supabase'
 import { CandadoDeEstacion } from '@lily/ui'
 import { mensajeDeError, crearPaciencia } from '@lily/utils'
-import { Tablero, Pantalla, columnasDeEmpaque, esDeHoy } from './vista'
+import { Tablero, Pantalla, ComoVaProduccion, columnasDeEmpaque, esDeHoy } from './vista'
 import { sb } from './lib/sb'
 
 /**
@@ -170,6 +170,7 @@ export default function App() {
       total={total}
       error={error}
       onSalir={() => void salirDeSesion(sb).then(() => setEmpleado(null))}
+      franja={<ComoVaProduccion ordenes={ordenes} ahora={ahora} />}
     >
       {cargando ? (
         <p className="font-mono text-sm uppercase tracking-wide text-sa-green-ink/45 text-center py-16">Cargando…</p>

@@ -8,6 +8,8 @@ import {
   TEMPRANO_HASTA_MIN,
   type Encargo,
   type OrdenDeProduccion,
+  type AvanceDeSabor,
+  avanceDeProduccion,
 } from '@lily/supabase'
 
 /**
@@ -37,46 +39,53 @@ import {
 function llave(s: string): string {
   return s
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim()
 }
 
+/** Un sabor de un encargo cuyo pan todavía no sale, y en qué va. */
+export interface PanQueViene {
+  sabor: string
+  /** «en producción · van 2 de 4 moldes», «en el horno», «todavía no empiezan». */
+  texto: string
+}
+
 /**
- * Los sabores que producción tiene pedidos para hoy (o atrasados) y de los
- * que todavía **no ha salido nada del horno**.
+ * Qué pan de este encargo todavía no sale del horno, y **cómo va**.
+ *
+ * Lo pidió la casa: que lo que producción marca («+ Hice 1 molde») lo vea
+ * empaque. Así la tarjeta no dice solo «falta Fiesta», dice «Fiesta: en
+ * producción, van 2 de 4» o «en el horno», que es lo que decide si conviene
+ * esperar o empacar lo demás.
  *
  * Es una aproximación y se dice como tal: un renglón de producción guarda el
  * sabor en texto, no el producto, así que se compara por nombre. Lo que no
  * está en ninguna orden de hoy (un refresco, lo que ya había en vitrina) no
- * se considera pendiente: no hay de dónde saber que falta, y avisar de más
- * enseña a ignorar el aviso.
+ * se marca: no hay de dónde saber que falta, y avisar de más enseña a ignorar
+ * el aviso.
  */
-export function saboresSinSalir(ordenes: OrdenDeProduccion[], hoy = new Date()): Set<string> {
-  const salieron = new Map<string, number>()
-  for (const o of ordenes) {
-    if (o.estado === 'cancelada' || diasHasta(o.fecha, hoy) > 0) continue
-    for (const i of o.items) {
-      const k = llave(i.sabor)
-      salieron.set(k, (salieron.get(k) ?? 0) + i.horneados)
-    }
-  }
-  return new Set([...salieron.entries()].filter(([, n]) => n === 0).map(([k]) => k))
-}
-
-/** Qué le falta del horno a un encargo, con el nombre como se lee en la mesa. */
-export function faltaDelHorno(e: Encargo, sinSalir: Set<string>): string[] {
-  const faltan: string[] = []
+export function panQueViene(e: Encargo, avance: AvanceDeSabor[]): PanQueViene[] {
+  const por = new Map(avance.map((a) => [llave(a.sabor), a]))
+  const vienen: PanQueViene[] = []
   for (const i of e.items) {
     const { sabor } = partirNombreDeVenta(i.producto)
-    if ((sinSalir.has(llave(sabor)) || sinSalir.has(llave(i.producto))) && !faltan.includes(sabor)) {
-      faltan.push(sabor)
-    }
+    const a = por.get(llave(sabor)) ?? por.get(llave(i.producto))
+    if (!a || a.horneados > 0 || vienen.some((v) => v.sabor === sabor)) continue
+    const u = a.unidad === 'pieza' ? 'pieza' : 'molde'
+    vienen.push({
+      sabor,
+      texto:
+        a.enHorno > 0
+          ? 'ya está en el horno'
+          : a.armados > 0
+            ? `en producción · van ${a.armados} de ${a.moldes} ${u}${a.moldes === 1 ? '' : 's'}`
+            : 'producción todavía no empieza',
+    })
   }
-  return faltan
+  return vienen
 }
-
 export type TipoDeColumna = 'atrasado' | 'hora' | 'sin-hora' | 'manana' | 'despues'
 
 export interface Columna {
@@ -219,7 +228,7 @@ function PorEmpacar({
   onEmpacar,
 }: {
   e: Encargo
-  falta: string[]
+  falta: PanQueViene[]
   /** Cuándo pasan, si la columna no lo dice ya (10:30 en la de las 10, o el día). */
   cuando: string
   ocupado: boolean
@@ -252,9 +261,16 @@ function PorEmpacar({
         <p className="font-body text-sm text-sa-green-ink/75 mt-2 bg-sa-cream-warm/60 rounded-sa px-3 py-1.5">{e.nota}</p>
       )}
       {esperando && (
-        <p className="inline-flex items-center gap-2 mt-3 font-mono text-[11px] uppercase tracking-wide bg-sa-cream-warm text-sa-green-ink rounded-full px-3 py-1">
-          <span aria-hidden>⏳</span> Todavía no sale del horno: {falta.join(', ')}
-        </p>
+        <div className="mt-3 space-y-1">
+          {falta.map((v) => (
+            <p key={v.sabor} className="flex items-start gap-2 font-body text-sm bg-sa-cream-warm text-sa-green-ink rounded-sa px-3 py-1.5">
+              <span aria-hidden>⏳</span>
+              <span>
+                <b>{v.sabor}:</b> {v.texto}
+              </span>
+            </p>
+          ))}
+        </div>
       )}
       <button
         onClick={onEmpacar}
@@ -336,7 +352,7 @@ export function Tablero({
   onEmpacar: (e: Encargo, empacado: boolean) => void
 }) {
   const columnas = columnasDeEmpaque(encargos, ahora)
-  const sinSalir = saboresSinSalir(ordenes, ahora)
+  const avance = avanceDeProduccion(ordenes, ahora)
   const ahoraMin = ahora.getHours() * 60 + ahora.getMinutes()
 
   // La que sigue: la primera HORA de hoy que todavía tiene trabajo. Lo de días
@@ -466,7 +482,7 @@ export function Tablero({
                 <PorEmpacar
                   key={e.id}
                   e={e}
-                  falta={faltaDelHorno(e, sinSalir)}
+                  falta={panQueViene(e, avance)}
                   cuando={cuandoEnTarjeta(e, c.tipo)}
                   ocupado={ocupado === e.id}
                   onEmpacar={() => onEmpacar(e, true)}
@@ -483,8 +499,38 @@ export function Tablero({
   )
 }
 
-/** La leyenda de los tres estados: una vez, arriba, para quien llega nuevo. */
-export function Leyenda() {
+/**
+ * «Cómo va producción»: una franja arriba del tablero con lo que la mesa de
+ * producción lleva hecho hoy por sabor. Lo pidió la casa para que empaque se
+ * entere sin ir a preguntar. No se pinta si hoy no hay órdenes.
+ */
+export function ComoVaProduccion({ ordenes, ahora = new Date() }: { ordenes: OrdenDeProduccion[]; ahora?: Date }) {
+  const avance = avanceDeProduccion(ordenes, ahora)
+  if (avance.length === 0) return null
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="font-display text-lg text-sa-green-ink mr-1">Cómo va producción:</span>
+      {avance.map((a) => {
+        const u = a.unidad === 'pieza' ? 'pzas' : 'moldes'
+        const [tono, estado] =
+          a.horneados > 0
+            ? ['bg-sa-mint/15 border-sa-mint/50 text-sa-mint', `ya salieron ${a.horneados}`]
+            : a.enHorno > 0
+              ? ['bg-sa-banana/15 border-sa-banana/60 text-[#8a5a22]', `${a.enHorno} en el horno`]
+              : a.armados > 0
+                ? ['bg-white border-sa-green/30 text-sa-green-deep', 'se está haciendo']
+                : ['bg-white border-sa-green-ink/15 text-sa-green-ink/60', 'no empieza']
+        return (
+          <span key={a.sabor} className={['rounded-full border px-3 py-1 font-body text-sm', tono].join(' ')}>
+            <b className="text-sa-green-ink">{a.sabor}</b> {a.armados} de {a.moldes} {u} · {estado}
+          </span>
+        )
+      })}
+    </div>
+  )
+}
+
+/** La leyenda de los tres estados: una vez, arriba, para quien llega nuevo. */export function Leyenda() {
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-1 font-mono text-[11px] uppercase tracking-wide text-sa-green-ink/70">
       <span className="flex items-center gap-2">
@@ -512,6 +558,7 @@ export function Pantalla({
   total,
   error,
   onSalir,
+  franja,
   children,
 }: {
   empleado: { nombre: string }
@@ -521,6 +568,8 @@ export function Pantalla({
   total: number
   error: string | null
   onSalir: () => void
+  /** Lo que va debajo de la leyenda: «cómo va producción». */
+  franja?: ReactNode
   children: ReactNode
 }) {
   const pct = total ? Math.round((listos / total) * 100) : 0
@@ -568,6 +617,7 @@ export function Pantalla({
           <p className="font-body bg-sa-strawberry/15 border-l-4 border-sa-strawberry rounded-sa px-4 py-3">{error}</p>
         )}
         <Leyenda />
+        {franja}
       </div>
 
       <main className="flex-1 min-h-0 px-4 md:px-8 py-3">{children}</main>

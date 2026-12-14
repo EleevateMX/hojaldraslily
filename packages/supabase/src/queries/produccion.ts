@@ -193,6 +193,62 @@ export async function listarOrdenesDeProduccion(
   }))
 }
 
+/** Cómo va un sabor hoy en la mesa de producción, sumando todas sus órdenes. */
+export interface AvanceDeSabor {
+  sabor: string
+  unidad: 'molde' | 'pieza'
+  /** Cuántos se pidieron hoy (y lo que se quedó de antes). */
+  moldes: number
+  /** Cuántos lleva armados la mesa: la «producción de panes». */
+  armados: number
+  enHorno: number
+  /** Los que ya salieron del horno: lo único que es pan de verdad. */
+  horneados: number
+  /** Masas que le quedan. `null` = nadie las ha apuntado, que no es cero. */
+  masas: number | null
+}
+
+/**
+ * Lo que la mesa de producción lleva hecho HOY, por sabor.
+ *
+ * Lo leen Empaque («¿mi pan ya viene?») y gerencia («¿cómo va?»), y por eso
+ * vive aquí: si cada pantalla sumara a su manera, dirían cosas distintas de la
+ * misma mesa. Entra lo de hoy y lo que se quedó de días anteriores; lo de
+ * mañana todavía no es avance de nadie.
+ *
+ * El sabor se agrupa sin acentos ni mayúsculas porque es texto libre.
+ */
+export function avanceDeProduccion(ordenes: OrdenDeProduccion[], hoy = new Date()): AvanceDeSabor[] {
+  const llave = (s: string) =>
+    s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+  const por = new Map<string, AvanceDeSabor>()
+  for (const o of ordenes) {
+    if (o.estado === 'cancelada' || diasHasta(o.fecha, hoy) > 0) continue
+    for (const i of o.items) {
+      const k = llave(i.sabor)
+      const a = por.get(k)
+      if (!a) {
+        por.set(k, {
+          sabor: i.sabor,
+          unidad: i.unidad,
+          moldes: i.moldes,
+          armados: i.armados,
+          enHorno: i.enHorno,
+          horneados: i.horneados,
+          masas: i.masas,
+        })
+      } else {
+        a.moldes += i.moldes
+        a.armados += i.armados
+        a.enHorno += i.enHorno
+        a.horneados += i.horneados
+        a.masas = a.masas === null && i.masas === null ? null : (a.masas ?? 0) + (i.masas ?? 0)
+      }
+    }
+  }
+  return [...por.values()]
+}
+
 /**
  * Apunta cuántas masas le quedan a producción en un renglón.
  *

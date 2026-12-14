@@ -14,6 +14,9 @@ import {
   type ExistenciaPorMolde,
   type ProductoDelDia,
   type HornoEnVivo,
+  listarOrdenesDeProduccion,
+  avanceDeProduccion,
+  type AvanceDeSabor,
 } from '@lily/supabase'
 import { mensajeDeError, urlDeFoto, enMoldes, nombreDeTamano, medidaDeVenta } from '@lily/utils'
 import { SelectorDeHora } from '@lily/ui'
@@ -315,6 +318,82 @@ function ElHorno() {
               : '.'}
         </p>
       )}
+    </div>
+  )
+}
+
+/**
+ * La mesa de producción, ahora: cuántos panes lleva hechos y cuántas masas le
+ * quedan, por sabor.
+ *
+ * Lo pidió la casa (14/12/26): lo que la mesa marca en su pantalla («+ Hice 1
+ * molde», las masas) lo tiene que ver gerencia sin llamar a la tienda. Usa
+ * `avanceDeProduccion`, la misma suma que lee Empaque, para que las dos
+ * pantallas digan lo mismo de la misma mesa.
+ *
+ * Las masas en carmín cuando queda una o ninguna y al sabor le faltan moldes:
+ * es el mismo aviso de «hay que amasar» que ve la mesa.
+ */
+function LaMesa() {
+  const [avance, setAvance] = useState<AvanceDeSabor[] | null>(null)
+
+  useEffect(() => {
+    const traer = () =>
+      void listarOrdenesDeProduccion(sb, true)
+        .then((o) => setAvance(avanceDeProduccion(o)))
+        .catch(() => {})
+    traer()
+    const t = setInterval(traer, 60000)
+    const off = suscribirProduccion(sb, traer)
+    return () => {
+      clearInterval(t)
+      off()
+    }
+  }, [])
+
+  if (!avance || avance.length === 0) return null
+
+  return (
+    <div className={cx.panel}>
+      <div className="flex items-baseline justify-between gap-4">
+        <p className="font-display text-xl text-sa-green-ink">La mesa de producción, ahora</p>
+        <p className="font-mono text-[11px] uppercase tracking-wide text-sa-green-ink/45">en vivo · lo marca la mesa</p>
+      </div>
+      <div className="mt-3 divide-y divide-sa-green-ink/10">
+        {avance.map((a) => {
+          const falta = Math.max(0, a.moldes - a.armados)
+          const alerta = a.masas !== null && a.masas <= 1 && falta > 0
+          const pct = a.moldes ? Math.min(100, Math.round((a.armados / a.moldes) * 100)) : 0
+          const u = a.unidad === 'pieza' ? 'piezas' : 'moldes'
+          return (
+            <div key={a.sabor} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
+              <p className="font-body text-sm text-sa-green-ink flex-1 min-w-[10rem]">{a.sabor}</p>
+              <div className="w-40">
+                <p className="font-body text-sm text-sa-green-ink">
+                  <b className="font-display text-lg">{a.armados}</b> de {a.moldes} {u}
+                </p>
+                <div className="h-1.5 rounded-full bg-sa-green-ink/10 overflow-hidden">
+                  <div className="h-full bg-sa-green" style={{ width: `${pct}%` }} />
+                </div>
+              </div>
+              <p className="font-body text-xs text-sa-green-ink/60 w-36">
+                {a.enHorno > 0 ? `${a.enHorno} en el horno` : ''}
+                {a.enHorno > 0 && a.horneados > 0 ? ' · ' : ''}
+                {a.horneados > 0 ? `${a.horneados} ya salieron` : ''}
+              </p>
+              <span
+                className={[
+                  'rounded-full px-3 py-1 font-mono text-[11px] uppercase tracking-wide',
+                  alerta ? 'bg-sa-green-deep text-sa-cream' : 'bg-sa-banana/15 text-sa-green-ink',
+                ].join(' ')}
+                title="Masas que le quedan a la mesa"
+              >
+                {a.masas === null ? 'masas sin apuntar' : `${a.masas} masa${a.masas === 1 ? '' : 's'}${alerta ? ' · amasar' : ''}`}
+              </span>
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -678,6 +757,7 @@ export default function Produccion() {
       />
 
       <ElHorno />
+      <LaMesa />
 
       {error && <ErrorMsg>{error}</ErrorMsg>}
       {aviso && (
