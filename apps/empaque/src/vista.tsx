@@ -342,8 +342,13 @@ export function Tablero({
   // La que sigue: la primera HORA de hoy que todavía tiene trabajo. Lo de días
   // anteriores ya va en carmín profundo por su cuenta; si se llevara también
   // el «sigue», la hora de las 12 dejaría de decir que es la próxima.
+  // Igual con una hora que ya pasó: esa va en carmín profundo («se pasó la
+  // hora») y el «sigue» es la próxima que todavía está a tiempo.
   const conTrabajo = (c: Columna) => c.encargos.some((e) => !e.empacado_at)
+  const aTiempo = (c: Columna) =>
+    c.tipo !== 'hora' || c.encargos.some((e) => !e.empacado_at && minutosDe(e) >= ahoraMin)
   const sigue = (
+    columnas.find((c) => (c.tipo === 'hora' || c.tipo === 'sin-hora') && conTrabajo(c) && aTiempo(c)) ??
     columnas.find((c) => (c.tipo === 'hora' || c.tipo === 'sin-hora') && conTrabajo(c)) ??
     columnas.find((c) => c.tipo === 'manana' && conTrabajo(c))
   )?.clave
