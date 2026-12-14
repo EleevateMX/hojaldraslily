@@ -10,7 +10,9 @@ import { sb } from './lib/sb'
 // El timbre de "actualizar pantallas" del Admin. Aquí se puede recargar sin
 // pensarlo: lo que se mete y se saca del horno queda en la base en ese
 // momento, no hay nada a medias en la pantalla.
-escucharRecargas(sb, 'cocina', () => window.location.reload())
+// Responde a su nombre (botón de esta pantalla en Admin) y a «cocina»
+// (las tres estaciones juntas).
+escucharRecargas(sb, ['horno', 'cocina'], () => window.location.reload())
 
 // Deja la app instalable (icono propio, a pantalla completa) y guarda su
 // casco para que abra aunque el internet esté intermitente.

@@ -1,21 +1,28 @@
 import { useState } from 'react'
 import {
   pedirRecargaPantallas, publicarCatalogo, cambiosDelCatalogo, contarCambios,
-  type CambiosCatalogo,
+  type CambiosCatalogo, type PantallaRecargable,
 } from '@lily/supabase'
 import { mensajeDeError } from '@lily/utils'
 import { sb } from './lib/sb'
 import { cx } from './ui'
 import { ResumenCambios } from './ResumenCambios'
 
-type Pantalla = 'todas' | 'kiosko' | 'barra' | 'cocina' | 'pantalla'
+type Pantalla = PantallaRecargable | 'todas'
 
-const OPCIONES: { id: Pantalla; label: string }[] = [
-  { id: 'todas', label: 'Todas' },
-  { id: 'kiosko', label: 'Kiosko' },
-  { id: 'barra', label: 'Barra' },
-  { id: 'cocina', label: 'Cocina' },
-  { id: 'pantalla', label: 'Folios' },
+/**
+ * Las pantallas de Hojaldras, una por una (14/12/26). Antes la lista era la
+ * de la barra de licuados (Kiosko, Barra, Cocina, Folios) y Producción, Horno
+ * y Empaque se recargaban las tres juntas como «Cocina».
+ */
+const OPCIONES: { id: Pantalla; label: string; detalle: string }[] = [
+  { id: 'caja', label: 'Caja', detalle: 'Espera a que no haya un ticket ni un cobro a medias' },
+  { id: 'produccion', label: 'Producción', detalle: 'Al instante' },
+  { id: 'horno', label: 'Horno', detalle: 'Al instante' },
+  { id: 'empaque', label: 'Empaque', detalle: 'Al instante' },
+  { id: 'cocina', label: 'Las 3 estaciones', detalle: 'Producción, Horno y Empaque juntas' },
+  { id: 'pantalla', label: 'Pantalla del cliente', detalle: 'La que ve el cliente en el mostrador' },
+  { id: 'kiosko', label: 'Kiosko', detalle: 'Espera a que no haya un pedido a medias' },
 ]
 
 /**
@@ -65,9 +72,13 @@ export function BotonActualizarPantallas({ compacto = false }: { compacto?: bool
       else await pedirRecargaPantallas(sb, p)
       setRevisando(null)
       setAviso(
-        p === 'kiosko' || p === 'todas'
-          ? 'Señal enviada. El kiosko se actualiza en cuanto no tenga un pedido a medias.'
-          : 'Señal enviada — esa pantalla ya se está recargando.',
+        p === 'todas'
+          ? 'Señal enviada. La caja y el kiosko se actualizan en cuanto no tengan algo a medias.'
+          : p === 'caja'
+            ? 'Señal enviada a la Caja: se actualiza en cuanto no haya un ticket ni un cobro a medias.'
+            : p === 'kiosko'
+              ? 'Señal enviada. El kiosko se actualiza en cuanto no tenga un pedido a medias.'
+              : `Señal enviada: ${OPCIONES.find((o) => o.id === p)?.label ?? p} ya se está recargando.`,
       )
       setAbierto(false)
       setTimeout(() => setAviso(null), 6000)
@@ -97,25 +108,31 @@ export function BotonActualizarPantallas({ compacto = false }: { compacto?: bool
           className={cx.btnSec}
           onClick={() => setAbierto((v) => !v)}
           disabled={enviando !== null}
-          title="Elegir una pantalla en particular"
+          title="Recargar una sola pantalla"
         >
-          ▾
+          Una pantalla ▾
         </button>
       </div>
 
       {abierto && (
-        <div className="absolute right-0 mt-2 z-20 bg-white border border-sa-green-ink/10 rounded-sa shadow-sa p-1.5 min-w-[190px]">
+        <div className="absolute right-0 mt-2 z-20 bg-white border border-sa-green-ink/10 rounded-sa shadow-sa p-1.5 w-[300px]">
           <p className="px-3 pt-1 pb-2 text-[11px] leading-snug text-sa-green-ink/50">
-            Recargar una sola pantalla, para cuando se queda pegada. Publicar
-            el catálogo es el botón de al lado.
+            Recargar una sola pantalla de la tienda, para cuando se queda
+            pegada o no tiene lo último. Publicar el catálogo es el botón de al
+            lado.
           </p>
-          {OPCIONES.filter((o) => o.id !== 'todas').map((o) => (
+          {OPCIONES.map((o) => (
             <button
               key={o.id}
               onClick={() => void mandar(o.id)}
-              className="w-full text-left px-3 py-2 rounded-sa text-sm text-sa-green-ink hover:bg-sa-cream-soft"
+              disabled={enviando !== null}
+              className="w-full text-left px-3 py-2 rounded-sa text-sa-green-ink hover:bg-sa-cream-soft disabled:opacity-50 flex items-center gap-3"
             >
-              {o.label}
+              <span className="text-lg leading-none" aria-hidden>⟳</span>
+              <span>
+                <span className="block text-sm font-semibold">{enviando === o.id ? 'Enviando…' : o.label}</span>
+                <span className="block text-[11px] text-sa-green-ink/50 leading-snug">{o.detalle}</span>
+              </span>
             </button>
           ))}
         </div>

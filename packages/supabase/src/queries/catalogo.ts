@@ -743,23 +743,40 @@ export function agruparCategorias<T extends CategoriaAgrupable>(
  */
 export function escucharRecargas(
   sb: ClienteLily,
-  pantalla: 'kiosko' | 'barra' | 'cocina' | 'pantalla',
+  /**
+   * El nombre (o los nombres) a los que responde esta pantalla. Las tres
+   * estaciones escuchan su nombre propio y «cocina», que desde el 14/12/26
+   * quiere decir «producción, horno y empaque juntas».
+   */
+  pantalla: PantallaRecargable | PantallaRecargable[],
   alRecibir: () => void,
 ): () => void {
+  const nombres = Array.isArray(pantalla) ? pantalla : [pantalla]
   const canal = sb
-    .channel(`recargas-${pantalla}`)
+    .channel(`recargas-${nombres.join('-')}`)
     .on(
       'postgres_changes',
       { event: 'INSERT', schema: 'public', table: 'senales_pantallas' },
       (evento: { new?: { pantalla?: string; accion?: string } }) => {
         const fila = evento.new
         if (!fila || fila.accion !== 'recargar') return
-        if (fila.pantalla === pantalla || fila.pantalla === 'todas') alRecibir()
+        if (fila.pantalla === 'todas' || nombres.includes(fila.pantalla as PantallaRecargable)) alRecibir()
       },
     )
     .subscribe()
   return () => { void sb.removeChannel(canal) }
 }
+
+/** Las pantallas de la tienda que Admin puede mandar recargar. */
+export type PantallaRecargable =
+  | 'caja'
+  | 'produccion'
+  | 'horno'
+  | 'empaque'
+  | 'kiosko'
+  | 'pantalla'
+  | 'cocina'
+  | 'barra'
 
 export interface CambiosCatalogo {
   primera_vez: boolean
@@ -821,7 +838,7 @@ export async function publicarCatalogo(sb: ClienteLily): Promise<void> {
 /** Admin: recargar UNA pantalla que se quedó atorada. */
 export async function pedirRecargaPantallas(
   sb: ClienteLily,
-  pantalla: 'kiosko' | 'barra' | 'cocina' | 'pantalla' | 'todas',
+  pantalla: PantallaRecargable | 'todas',
 ): Promise<void> {
   const { error } = await (sb.rpc as unknown as RpcCatalogo)('fn_pantallas_recargar', {
     p_pantalla: pantalla,
