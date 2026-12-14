@@ -18,6 +18,8 @@ import {
   type EmpleadoSesion,
   type Encargo,
   type Molde,
+  llaveDeSabor,
+  MASA,
 } from '@lily/supabase'
 import { CandadoDeEstacion } from '@lily/ui'
 import { mensajeDeError, crearPaciencia } from '@lily/utils'
@@ -29,8 +31,9 @@ import { sb } from './lib/sb'
  *
  * Va colgada donde trabajan los panaderos. Desde el 14/12/26 muestra SIEMPRE
  * todos los panes del menú (no solo lo que gerencia mandó): la mesa apunta
- * cuántas masas tiene de cada uno y, con «+ Hice 1 molde», lo que va
- * haciendo. Cada molde gasta una masa. Lo armado pasa a la pantalla del Horno,
+ * cuántas masas tiene (una cuenta para todos los panes: la masa es la misma)
+ * y, con «+ Hice 1 molde», lo que va haciendo. Cada molde, del pan que sea,
+ * gasta una masa. Lo armado pasa a la pantalla del Horno,
  * que es quien los mete, los vigila y los saca.
  *
  * Aquí **no** entra nada al inventario: un molde armado es masa, no es pan.
@@ -48,7 +51,8 @@ export default function App() {
   const [revisando, setRevisando] = useState(true)
   const [ordenes, setOrdenes] = useState<OrdenDeProduccion[]>([])
   const [catalogo, setCatalogo] = useState<PanDelCatalogo[]>([])
-  const [masas, setMasas] = useState<Map<string, number>>(new Map())
+  // La cuenta única de masas de la mesa (null = nadie la ha apuntado).
+  const [masas, setMasas] = useState<number | null>(null)
   // Los encargos de hoy, para decir «¿qué hay que tener antes de las 12?».
   // Se tragan su propio error: la mesa tiene que poder marcar aunque falle.
   const [encargos, setEncargos] = useState<Encargo[]>([])
@@ -93,7 +97,7 @@ export default function App() {
         listarExistenciasPorMolde(sb).catch(() => null),
       ])
       setOrdenes(o)
-      setMasas(m)
+      setMasas(m.get(llaveDeSabor(MASA)) ?? null)
       setEncargos(e)
       if (c) setCatalogo(c.map((x) => ({ sabor: x.sabor, imagen_url: x.imagen_url, categoria: x.categoria })))
       setError(null)
@@ -179,10 +183,10 @@ export default function App() {
           encargos={encargos}
           ahora={ahora}
           ocupado={ocupado}
-          onMasas={(sabor: string, n: number | null) =>
-            void hacer(sabor, async () => {
-              const q = await apuntarMasasMesa(sb, sabor, n)
-              return `Guardado: ${sabor}, ${q === null ? 'se borró la cuenta de masas' : q === 1 ? 'hay 1 masa' : `hay ${q} masas`}`
+          onMasas={(n: number | null) =>
+            void hacer(MASA, async () => {
+              const q = await apuntarMasasMesa(sb, MASA, n)
+              return q === null ? 'Se borró la cuenta de masas' : `Guardado: ${q === 1 ? 'hay 1 masa' : `hay ${q} masas`} para todos los panes`
             })
           }
           onHice={(sabor: string, molde: Molde) =>

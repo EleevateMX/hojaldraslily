@@ -125,15 +125,11 @@ const catalogo: PanDelCatalogo[] = [
  */
 function MesaDePrueba() {
   const [ordenes, setOrdenes] = useState(inicio)
-  const [masas, setMasas] = useState(new Map([[llaveDeSabor('Fiesta'), 4], [llaveDeSabor('Jamón y Queso'), 1]]))
+  // Una sola cuenta de masas para todos los panes.
+  const [masas, setMasas] = useState<number | null>(5)
   const [hecho, setHecho] = useState<string | null>(null)
 
-  const cambiarMasas = (sabor: string, f: (n: number) => number) =>
-    setMasas((m) => {
-      const k = llaveDeSabor(sabor)
-      if (!m.has(k)) return m
-      return new Map(m).set(k, Math.max(0, f(m.get(k)!)))
-    })
+  const cambiarMasas = (f: (n: number) => number) => setMasas((m) => (m === null ? m : Math.max(0, f(m))))
 
   function hice(sabor: string, molde: Molde) {
     const k = llaveDeSabor(sabor)
@@ -155,7 +151,7 @@ function MesaDePrueba() {
       }
       return copia
     })
-    cambiarMasas(sabor, (n) => n - 1)
+    cambiarMasas((n) => n - 1)
     setHecho(`${sabor}: +1 molde de ${molde}`)
   }
 
@@ -173,7 +169,7 @@ function MesaDePrueba() {
       }
       return copia
     })
-    cambiarMasas(sabor, (n) => n + 1)
+    cambiarMasas((n) => n + 1)
     setHecho(`${sabor}: se quitó 1 molde`)
   }
 
@@ -186,14 +182,7 @@ function MesaDePrueba() {
         encargos={encargos}
         ahora={hoy}
         ocupado={null}
-        onMasas={(sabor, n) =>
-          setMasas((m) => {
-            const c = new Map(m)
-            if (n === null) c.delete(llaveDeSabor(sabor))
-            else c.set(llaveDeSabor(sabor), n)
-            return c
-          })
-        }
+        onMasas={setMasas}
         onHice={hice}
         onQuitar={quitar}
         onMarcarPieza={() => {}}

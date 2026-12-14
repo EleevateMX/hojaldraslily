@@ -7,6 +7,7 @@ import {
   loQueHayQueEmpacarPorHora,
   partirNombreDeVenta,
   NOTA_DE_LA_MESA,
+  MASA,
   type OrdenDeProduccion,
   type ItemDeProduccion,
   type Encargo,
@@ -26,11 +27,12 @@ import { urlDeFoto } from '@lily/utils'
  * 14/12/26 — La casa pidió que producción funcione **sin esperar órdenes de
  * gerencia**: la mesa hace pan todos los días, y lo que faltaba era saber
  * cuántas masas hay y qué se está haciendo. Así que la pantalla muestra
- * SIEMPRE todos los panes del menú, cada uno con dos pasos grandes y
- * escritos para personas de 45+:
+ * SIEMPRE todos los panes del menú, con dos pasos grandes y escritos para
+ * personas de 45+:
  *
- *   ① Aquí pones las masas que tienes  (− Se acabó una · número · + Llegó una)
- *   ② Producción de panes              (+ Hice 1 molde, que gasta una masa)
+ *   ① Arriba, UNA cuenta de masas para todos los panes (la masa es la misma;
+ *      el sabor es el relleno)  (− Se acabó una · número · + Llegó una)
+ *   ② En cada pan, Producción de panes  (+ Hice 1 molde, que gasta una masa)
  *
  * Si gerencia mandó a hacer algo, aparece como meta («Gerencia pidió 6 para
  * las 12 · van 4») y esos panes suben arriba. Lo que se marca aquí lo ven al
@@ -125,10 +127,10 @@ export function TecladoDeMasas({
 }
 
 /**
- * ① Las masas que tiene la mesa de este pan.
+ * ① Las masas que tiene la mesa (una cuenta para todos los panes).
  *
  * Las **teclea producción** y se quedan de un día para otro (lo decidió la
- * casa). Cada «+ Hice 1 molde» gasta una sola. Sin apuntar se lee **«—»** y no
+ * casa). Cada «+ Hice 1 molde», del pan que sea, gasta una sola. Sin apuntar se lee **«—»** y no
  * «0» (§4): la ausencia de un dato no es un cero.
  *
  * Se pone en carmín cuando queda **una o ninguna**: es el aviso de «hay que
@@ -208,6 +210,36 @@ export function Masas({
   )
 }
 
+/**
+ * ① La masa de la mesa, UNA para todos los panes, arriba de todo.
+ *
+ * La casa lo corrigió el 14/12/26: la masa de hojaldra es la misma para
+ * todos los sabores (el sabor es el relleno), así que no se cuenta por pan.
+ * Va hasta arriba y a lo ancho porque es lo primero que se apunta al llegar,
+ * y cada «+ Hice 1 molde» de abajo, del pan que sea, la baja en uno.
+ */
+export function MasaDeLaMesa({
+  masas,
+  ocupado,
+  onApuntar,
+}: {
+  masas: number | null
+  ocupado: boolean
+  onApuntar: (masas: number | null) => void
+}) {
+  return (
+    <div className="rounded-sa-lg bg-white border-2 border-sa-banana/50 p-4 grid gap-4 items-center grid-cols-1 lg:grid-cols-[minmax(16rem,1fr)_minmax(0,1.6fr)]">
+      <div>
+        <p className="font-display text-3xl text-sa-green-ink leading-tight">Masas para todos los panes</p>
+        <p className="font-body text-lg text-sa-green-ink/70 mt-1 leading-snug">
+          La masa es la misma para todos. Cada molde que hagas abajo, del pan que sea, gasta 1.
+        </p>
+      </div>
+      <Masas sabor="Masa · para todos los panes" masas={masas} ocupado={ocupado} onApuntar={onApuntar} />
+    </div>
+  )
+}
+
 /** Lo que pasó hoy con un pan, juntando todas sus órdenes (las de gerencia y las de la mesa). */
 export interface DiaDelPan {
   /** Moldes armados hoy (cualquier orden). */
@@ -265,19 +297,15 @@ export function diaDeLosPanes(ordenes: OrdenDeProduccion[], ahora = new Date()):
 export function PanDeLaMesa({
   pan,
   dia,
-  masas,
   ahora,
   ocupado,
-  onMasas,
   onHice,
   onQuitar,
 }: {
   pan: PanDelCatalogo
   dia: DiaDelPan | undefined
-  masas: number | null
   ahora: Date
   ocupado: boolean
-  onMasas: (masas: number | null) => void
   onHice: (molde: Molde) => void
   onQuitar: () => void
 }) {
@@ -294,7 +322,7 @@ export function PanDeLaMesa({
     <div
       className={[
         'rounded-sa-lg border-2 p-4 grid gap-4 items-stretch',
-        'grid-cols-1 lg:grid-cols-[minmax(15rem,0.9fr)_minmax(0,1.1fr)_minmax(0,1.2fr)]',
+        'grid-cols-1 lg:grid-cols-[minmax(16rem,1fr)_minmax(0,1.6fr)]',
         tarde ? 'bg-white border-sa-green-deep/50' : faltaPedido > 0 ? 'bg-white border-sa-green/30' : 'bg-white border-sa-green-ink/[0.08]',
       ].join(' ')}
     >
@@ -329,11 +357,9 @@ export function PanDeLaMesa({
         </div>
       </div>
 
-      <Masas sabor={pan.sabor} masas={masas} ocupado={ocupado} onApuntar={onMasas} />
-
       <div className="rounded-sa-lg border-2 p-3 h-full border-sa-green/25 bg-white">
         <div className="flex items-baseline justify-between gap-3">
-          <p className="font-display text-xl leading-tight text-sa-green-ink">② Producción de panes</p>
+          <p className="font-display text-xl leading-tight text-sa-green-ink">② Producción de panes · {pan.sabor}</p>
           <p className="font-body text-base text-sa-green-ink/70">
             Hoy llevas{' '}
             <b className="font-display text-3xl text-sa-green-ink tabular-nums">{hechos}</b> molde{hechos === 1 ? '' : 's'}
@@ -509,8 +535,9 @@ export function ParaQueHora({ encargos, ahora = new Date() }: { encargos: Encarg
         </div>
       )}
       <p className="mt-5 font-body text-base text-sa-green-ink/75 bg-white rounded-sa px-4 py-3 border border-dashed border-sa-green-ink/20">
-        <b>Cómo se usa:</b> ① Pon cuántas masas tienes de cada pan (toca el número para escribirlo). ② Cada vez que termines
-        un molde, toca <b>«+ Hice 1 molde»</b>: se descuenta una masa y gerencia y empaque lo ven al momento.
+        <b>Cómo se usa:</b> ① Arriba pon cuántas masas hay (son para todos los panes; toca el número para escribirlo).
+        ② Cada vez que termines un molde, toca <b>«+ Hice 1 molde»</b> en su pan: se descuenta una masa y gerencia y
+        empaque lo ven al momento.
       </p>
     </aside>
   )
@@ -518,22 +545,24 @@ export function ParaQueHora({ encargos, ahora = new Date() }: { encargos: Encarg
 
 /**
  * Los panes en el orden en que importan: primero lo que gerencia pidió y
- * falta (por hora), luego lo que la mesa ya tocó hoy o tiene masas, luego el
- * resto del menú del día. Lo «Por encargo» sin movimiento va escondido detrás
+ * falta (por hora), luego el menú del día, y luego lo «Por encargo» que sí se
+ * hizo hoy. Lo «Por encargo» sin movimiento va escondido detrás
  * de un botón: son seis panes que casi nunca se hacen y estorban a los seis
  * que se hacen diario.
  */
 export function ordenarPanes(
   panes: PanDelCatalogo[],
   dias: Map<string, DiaDelPan>,
-  masas: Map<string, number>,
 ): { principales: PanDelCatalogo[]; otros: PanDelCatalogo[] } {
   const rango = (p: PanDelCatalogo) => {
     const d = dias.get(llaveDeSabor(p.sabor))
     const falta = d?.pedido ? d.pedido.moldes - d.pedido.armados : 0
+    // El orden NO cambia al tocar «+ Hice 1 molde»: un renglón que brinca de
+    // lugar bajo el dedo hace que el siguiente toque caiga en otro pan. Solo
+    // sube lo que gerencia pidió, que pasa pocas veces al día.
     if (falta > 0) return [0, minutosDeHora(d!.pedido!.hora) ?? 9999]
-    if ((d?.hechos ?? 0) > 0 || masas.has(llaveDeSabor(p.sabor))) return [1, 0]
-    if (p.categoria === 'Menú del día') return [2, 0]
+    if (p.categoria === 'Menú del día') return [1, 0]
+    if ((d?.hechos ?? 0) > 0 || p.categoria === 'Pedido de gerencia') return [2, 0]
     return [3, 0]
   }
   const conRango = panes.map((p) => ({ p, r: rango(p) }))
@@ -578,19 +607,20 @@ export function Mesa({
 }: {
   catalogo: PanDelCatalogo[]
   ordenes: OrdenDeProduccion[]
-  masas: Map<string, number>
+  /** La cuenta única de masas (`null` = nadie la ha apuntado). */
+  masas: number | null
   encargos: Encargo[]
   ahora?: Date
-  /** El sabor (o el id de renglón de pieza) que se está guardando. */
+  /** El sabor (o el id de renglón de pieza, o «Masa») que se está guardando. */
   ocupado: string | null
-  onMasas: (sabor: string, masas: number | null) => void
+  onMasas: (masas: number | null) => void
   onHice: (sabor: string, molde: Molde) => void
   onQuitar: (sabor: string) => void
   onMarcarPieza: (item: ItemDeProduccion, armados: number) => void
 }) {
   const [verOtros, setVerOtros] = useState(false)
   const dias = diaDeLosPanes(ordenes, ahora)
-  const { principales, otros } = ordenarPanes(panesDeLaMesa(catalogo, ordenes, ahora), dias, masas)
+  const { principales, otros } = ordenarPanes(panesDeLaMesa(catalogo, ordenes, ahora), dias)
   const piezas = ordenes
     .filter((o) => o.estado !== 'cancelada' && o.estado !== 'terminada' && diasHasta(o.fecha, ahora) <= 0)
     .flatMap((o) => o.items.filter((i) => i.unidad === 'pieza').map((i) => ({ o, i })))
@@ -602,10 +632,8 @@ export function Mesa({
         key={k}
         pan={p}
         dia={dias.get(k)}
-        masas={masas.get(k) ?? null}
         ahora={ahora}
         ocupado={ocupado === p.sabor}
-        onMasas={(m) => onMasas(p.sabor, m)}
         onHice={(molde) => onHice(p.sabor, molde)}
         onQuitar={() => onQuitar(p.sabor)}
       />
@@ -615,6 +643,7 @@ export function Mesa({
   return (
     <div className="h-full grid gap-5 grid-cols-1 xl:grid-cols-[minmax(0,1fr)_26rem] min-h-0">
       <section className="min-h-0 overflow-y-auto pr-1 space-y-3">
+        <MasaDeLaMesa masas={masas} ocupado={ocupado === MASA} onApuntar={onMasas} />
         {principales.map(fila)}
 
         {piezas.length > 0 && (
@@ -648,14 +677,14 @@ export function Mesa({
 }
 
 /** Las cuentas de la cabecera. */
-export function cuentasDeLaMesa(ordenes: OrdenDeProduccion[], masas: Map<string, number>, ahora = new Date()) {
+export function cuentasDeLaMesa(ordenes: OrdenDeProduccion[], masas: number | null, ahora = new Date()) {
   const dias = [...diaDeLosPanes(ordenes, ahora).values()]
   return {
     hechos: dias.reduce((s, d) => s + d.hechos, 0),
     faltaGerencia: dias.reduce((s, d) => s + (d.pedido ? Math.max(0, d.pedido.moldes - d.pedido.armados) : 0), 0),
     enHorno: dias.reduce((s, d) => s + d.enHorno, 0),
     /** `null` si nadie ha apuntado masas: se pinta «—», no «0». */
-    masas: masas.size ? [...masas.values()].reduce((s, n) => s + n, 0) : null,
+    masas,
   }
 }
 
@@ -671,7 +700,7 @@ export function Pantalla({
 }: {
   empleado: { nombre: string }
   ordenes: OrdenDeProduccion[]
-  masas: Map<string, number>
+  masas: number | null
   ahora: Date
   error: string | null
   onSalir: () => void

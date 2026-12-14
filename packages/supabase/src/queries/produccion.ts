@@ -264,6 +264,13 @@ export async function quitarUnMolde(sb: ClienteLily, sabor: string): Promise<{ a
   return data as { armados: number; masas: number | null }
 }
 
+/**
+ * La cuenta de masas de la mesa. Es UNA para todos los panes (la masa de
+ * hojaldra es la misma; el sabor es el relleno): así lo corrigió la casa el
+ * 14/12/26. Vive en `masas_mesa` con este nombre.
+ */
+export const MASA = 'Masa'
+
 /** La nota con la que la base marca lo que la mesa hizo sin que se lo pidieran. */
 export const NOTA_DE_LA_MESA = 'Lo hizo la mesa'
 
