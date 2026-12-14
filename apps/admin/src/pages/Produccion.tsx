@@ -16,6 +16,8 @@ import {
   type HornoEnVivo,
   listarOrdenesDeProduccion,
   avanceDeProduccion,
+  listarMasasMesaConNombre,
+  llaveDeSabor,
   type AvanceDeSabor,
 } from '@lily/supabase'
 import { mensajeDeError, urlDeFoto, enMoldes, nombreDeTamano, medidaDeVenta } from '@lily/utils'
@@ -339,8 +341,23 @@ function LaMesa() {
 
   useEffect(() => {
     const traer = () =>
-      void listarOrdenesDeProduccion(sb, true)
-        .then((o) => setAvance(avanceDeProduccion(o)))
+      void Promise.all([
+        listarOrdenesDeProduccion(sb, true),
+        listarMasasMesaConNombre(sb).catch(() => [] as { sabor: string; masas: number }[]),
+      ])
+        .then(([o, filas]) => {
+          const masas = new Map(filas.map((f) => [llaveDeSabor(f.sabor), f.masas]))
+          const nombres = new Map(filas.map((f) => [llaveDeSabor(f.sabor), f.sabor]))
+          const lista = avanceDeProduccion(o, new Date(), masas)
+          // Los panes que tienen masas apuntadas pero hoy no se han tocado
+          // también van: gerencia quiere saber cuánta masa hay esperando.
+          const vistos = new Set(lista.map((a) => llaveDeSabor(a.sabor)))
+          for (const [k, n] of masas) {
+            if (vistos.has(k)) continue
+            lista.push({ sabor: nombres.get(k) ?? k, unidad: 'molde', moldes: 0, armados: 0, enHorno: 0, horneados: 0, masas: n })
+          }
+          setAvance(lista)
+        })
         .catch(() => {})
     traer()
     const t = setInterval(traer, 60000)
@@ -362,7 +379,8 @@ function LaMesa() {
       <div className="mt-3 divide-y divide-sa-green-ink/10">
         {avance.map((a) => {
           const falta = Math.max(0, a.moldes - a.armados)
-          const alerta = a.masas !== null && a.masas <= 1 && falta > 0
+          // Mismo aviso que ve la mesa: con una masa o ninguna, hay que amasar.
+          const alerta = a.masas !== null && a.masas <= 1
           const pct = a.moldes ? Math.min(100, Math.round((a.armados / a.moldes) * 100)) : 0
           const u = a.unidad === 'pieza' ? 'piezas' : 'moldes'
           return (
@@ -370,7 +388,8 @@ function LaMesa() {
               <p className="font-body text-sm text-sa-green-ink flex-1 min-w-[10rem]">{a.sabor}</p>
               <div className="w-40">
                 <p className="font-body text-sm text-sa-green-ink">
-                  <b className="font-display text-lg">{a.armados}</b> de {a.moldes} {u}
+                  <b className="font-display text-lg">{a.armados}</b> {u} hoy
+                  {falta > 0 && <span className="text-sa-green-ink/55"> · faltan {falta}</span>}
                 </p>
                 <div className="h-1.5 rounded-full bg-sa-green-ink/10 overflow-hidden">
                   <div className="h-full bg-sa-green" style={{ width: `${pct}%` }} />

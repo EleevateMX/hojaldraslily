@@ -2,9 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   listarOrdenesDeProduccion,
   listarEncargos,
+  listarExistenciasPorMolde,
+  listarMasasMesa,
+  apuntarMasasMesa,
+  hiceUnMolde,
+  quitarUnMolde,
   suscribirProduccion,
   armarMoldes,
-  apuntarMasas,
   entrarConPin,
   empleadoDeLaSesion,
   salirDeSesion,
@@ -13,52 +17,40 @@ import {
   type ItemDeProduccion,
   type EmpleadoSesion,
   type Encargo,
+  type Molde,
 } from '@lily/supabase'
 import { CandadoDeEstacion } from '@lily/ui'
 import { mensajeDeError, crearPaciencia } from '@lily/utils'
-import { Mesa, Pantalla, Hecho } from './vista'
+import { Mesa, Pantalla, Hecho, type PanDelCatalogo } from './vista'
 import { sb } from './lib/sb'
 
 /**
  * La pantalla de producción: la **P** del camino C → P → H → E.
  *
- * Va colgada donde trabajan los panaderos. Muestra lo que gerencia mandó a
- * hacer y deja marcar **cuántos moldes van armados**. Lo armado pasa a la
- * pantalla del Horno, que es quien los mete, los vigila y los saca.
+ * Va colgada donde trabajan los panaderos. Desde el 14/12/26 muestra SIEMPRE
+ * todos los panes del menú (no solo lo que gerencia mandó): la mesa apunta
+ * cuántas masas tiene de cada uno y, con «+ Hice 1 molde», lo que va
+ * haciendo. Cada molde gasta una masa. Lo armado pasa a la pantalla del Horno,
+ * que es quien los mete, los vigila y los saca.
  *
- * Ojo con lo que cambió: aquí ya **no** entra nada al inventario. Un molde
- * armado es masa, no es pan. Si se contara aquí, la caja podría vender una
- * hojaldra que sigue cruda. El inventario sube cuando el pan SALE del horno.
+ * Aquí **no** entra nada al inventario: un molde armado es masa, no es pan.
+ * El inventario sube cuando el pan SALE del horno.
  *
- * Está pensada para usarse con las manos ocupadas y de lejos: números
- * grandes, botones grandes, y una sola pregunta por renglón — «¿cuántas
- * llevas?». Nada de menús ni de escribir.
- *
- * Entra con PIN y no suelta la sesión sola: marcar producción escribe en el
- * inventario, y eso lo hace personal identificado, no una pantalla anónima.
- * (Las estaciones de comandas todavía corren sin sesión; esa es la deuda que
- * queda anotada en CLAUDE.md.)
+ * Entra con PIN y no suelta la sesión sola: marcar producción escribe en la
+ * base, y eso lo hace personal identificado, no una pantalla anónima.
  */
 
-/**
- * Cada 10 segundos.
- *
- * Lo pidió la casa así —«al sacarlo del horno se actualiza como a los 10s»— y
- * es el ritmo del mostrador: quien saca una charola grita «ya salió la
- * guayaba» y el cajero mira su pantalla ahí mismo. Con medio minuto, la caja
- * sigue diciendo que no hay pan mientras el pan está en la mesa, y el cajero
- * deja de creerle a la pantalla — que es el daño que no se arregla subiendo
- * el número después.
- */
+/** Cada 10 segundos, el ritmo del mostrador (ver la pantalla del Horno). */
 const REFRESCO_MS = 10000
 
 export default function App() {
   const [empleado, setEmpleado] = useState<EmpleadoSesion | null>(null)
   const [revisando, setRevisando] = useState(true)
   const [ordenes, setOrdenes] = useState<OrdenDeProduccion[]>([])
+  const [catalogo, setCatalogo] = useState<PanDelCatalogo[]>([])
+  const [masas, setMasas] = useState<Map<string, number>>(new Map())
   // Los encargos de hoy, para decir «¿qué hay que tener antes de las 12?».
-  // Se tragan su propio error: la mesa tiene que poder marcar moldes aunque
-  // esa consulta falle.
+  // Se tragan su propio error: la mesa tiene que poder marcar aunque falle.
   const [encargos, setEncargos] = useState<Encargo[]>([])
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -81,36 +73,38 @@ export default function App() {
     })()
   }, [])
 
-  // El reloj de la cabecera y el «se pasó de las 12» de cada renglón.
   useEffect(() => {
     const t = setInterval(() => setAhora(new Date()), 30000)
     return () => clearInterval(t)
   }, [])
 
-  // Una relectura que falla al volver del bloqueo (el WiFi reconectando, el
-  // token renovándose en ese instante) no se pinta: se vuelve a intentar a
+  // Una relectura que falla al volver del bloqueo no se pinta: se reintenta a
   // los 10 s. Solo se enseña el error cuando lleva un rato sin una buena.
   const paciencia = useRef(crearPaciencia())
   const cargar = useCallback(async (conSpinner = false) => {
     if (conSpinner) setCargando(true)
     try {
-      const [o, e] = await Promise.all([
-        listarOrdenesDeProduccion(sb),
+      // Con las terminadas: lo que la mesa hizo hoy y ya salió del horno
+      // sigue contando en «hoy llevas».
+      const [o, m, e, c] = await Promise.all([
+        listarOrdenesDeProduccion(sb, true),
+        listarMasasMesa(sb),
         listarEncargos(sb).catch(() => [] as Encargo[]),
+        listarExistenciasPorMolde(sb).catch(() => null),
       ])
       setOrdenes(o)
+      setMasas(m)
       setEncargos(e)
+      if (c) setCatalogo(c.map((x) => ({ sabor: x.sabor, imagen_url: x.imagen_url, categoria: x.categoria })))
       setError(null)
       paciencia.current.bien()
-    } catch (e) {
-      if (paciencia.current.seAcabo()) setError(mensajeDeError(e))
+    } catch (err) {
+      if (paciencia.current.seAcabo()) setError(mensajeDeError(err))
     } finally {
       setCargando(false)
     }
   }, [])
 
-  // Al desbloquear la tableta: renovar el token, releer, y si la sesión ya no
-  // está, volver al PIN.
   useEffect(
     () => vigilarSesion(sb, { alVolver: () => void cargar(), alSalir: () => setEmpleado(null) }),
     [cargar],
@@ -119,9 +113,6 @@ export default function App() {
   useEffect(() => {
     if (!empleado) return
     void cargar(true)
-    // Se relee sola: gerencia manda a hacer desde su teléfono y esto tiene que
-    // aparecer aquí sin que nadie vaya a recargar la pantalla. En vivo cuando
-    // algo cambia, y cada 10 s por si el canal se cae.
     const t = setInterval(() => void cargar(), REFRESCO_MS)
     const off = suscribirProduccion(sb, () => void cargar())
     return () => {
@@ -130,21 +121,12 @@ export default function App() {
     }
   }, [empleado, cargar])
 
-  async function apuntar(item: ItemDeProduccion, masas: number | null) {
-    setOcupado(item.id)
-    setOrdenes((antes) =>
-      antes.map((o) => ({
-        ...o,
-        items: o.items.map((i) => (i.id === item.id ? { ...i, masas } : i)),
-      })),
-    )
+  /** Corre una acción de la mesa con su candado, su error y su relectura. */
+  async function hacer(clave: string, accion: () => Promise<string>) {
+    setOcupado(clave)
     try {
-      await apuntarMasas(sb, item.id, masas)
-      avisar(
-        masas === null
-          ? `${item.sabor}: se borró la cuenta de masas`
-          : `Guardado: ${item.sabor}, ${masas === 1 ? 'queda 1 masa' : `quedan ${masas} masas`}`,
-      )
+      avisar(await accion())
+      setError(null)
     } catch (e) {
       setError(mensajeDeError(e))
     } finally {
@@ -153,34 +135,13 @@ export default function App() {
     }
   }
 
-  async function marcar(item: ItemDeProduccion, moldes: number) {
-    setOcupado(item.id)
-    // Se pinta de una vez para que el boton responda al dedo; si la base lo
-    // rechaza, el cargar() de abajo deja la pantalla como esta de verdad.
-    setOrdenes((antes) =>
-      antes.map((o) => ({
-        ...o,
-        items: o.items.map((i) => (i.id === item.id ? { ...i, armados: moldes } : i)),
-      })),
-    )
-    try {
-      await armarMoldes(sb, item.id, moldes)
-      const u = item.unidad === 'pieza' ? 'pieza' : 'molde'
-      avisar(`${item.sabor}: van ${moldes} de ${item.moldes} ${u}s. Ya lo ven gerencia y empaque.`)
-    } catch (e) {
-      setError(mensajeDeError(e))
-    } finally {
-      await cargar()
-      setOcupado(null)
-    }
-  }
+  const masasTexto = (n: number | null) =>
+    n === null ? 'sin cuenta de masas' : n === 1 ? 'queda 1 masa' : `quedan ${n} masas`
 
   if (revisando) {
     return (
       <div className="min-h-screen grid place-items-center bg-sa-cream-paper">
-        <p className="font-mono text-sm uppercase tracking-wide text-sa-green-ink/50">
-          Un momento…
-        </p>
+        <p className="font-mono text-sm uppercase tracking-wide text-sa-green-ink/50">Un momento…</p>
       </div>
     )
   }
@@ -203,22 +164,45 @@ export default function App() {
     <Pantalla
       empleado={empleado}
       ordenes={ordenes}
+      masas={masas}
       ahora={ahora}
       error={error}
       onSalir={() => void salirDeSesion(sb).then(() => setEmpleado(null))}
     >
       {cargando ? (
-        <p className="font-mono text-sm uppercase tracking-wide text-sa-green-ink/45 text-center py-16">
-          Cargando…
-        </p>
+        <p className="font-mono text-sm uppercase tracking-wide text-sa-green-ink/45 text-center py-16">Cargando…</p>
       ) : (
         <Mesa
+          catalogo={catalogo}
           ordenes={ordenes}
+          masas={masas}
           encargos={encargos}
           ahora={ahora}
           ocupado={ocupado}
-          onMarcar={(i, n) => void marcar(i, n)}
-          onApuntarMasas={(i, m) => void apuntar(i, m)}
+          onMasas={(sabor: string, n: number | null) =>
+            void hacer(sabor, async () => {
+              const q = await apuntarMasasMesa(sb, sabor, n)
+              return `Guardado: ${sabor}, ${q === null ? 'se borró la cuenta de masas' : q === 1 ? 'hay 1 masa' : `hay ${q} masas`}`
+            })
+          }
+          onHice={(sabor: string, molde: Molde) =>
+            void hacer(sabor, async () => {
+              const r = await hiceUnMolde(sb, sabor, molde)
+              return `${sabor}: +1 molde de ${molde} · ${masasTexto(r.masas)}. Ya lo ven el horno, gerencia y empaque.`
+            })
+          }
+          onQuitar={(sabor: string) =>
+            void hacer(sabor, async () => {
+              const r = await quitarUnMolde(sb, sabor)
+              return `${sabor}: se quitó 1 molde · ${masasTexto(r.masas)}`
+            })
+          }
+          onMarcarPieza={(item: ItemDeProduccion, n: number) =>
+            void hacer(item.id, async () => {
+              await armarMoldes(sb, item.id, n)
+              return `${item.sabor}: van ${n} de ${item.moldes} piezas`
+            })
+          }
         />
       )}
       {hecho && <Hecho texto={hecho} />}

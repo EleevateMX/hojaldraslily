@@ -193,6 +193,80 @@ export async function listarOrdenesDeProduccion(
   }))
 }
 
+// --------------------------- la mesa, por sabor ---------------------------
+//
+// 14/12/26 — La casa pidió que producción trabaje SIN esperar una orden de
+// gerencia: que la mesa cuente cuántas masas tiene de cada sabor y apunte lo
+// que va haciendo con un «+». Ver `20261214160000_masas_de_la_mesa.sql`.
+
+// Estas tablas y funciones son nuevas y no están en los tipos generados.
+type RpcLibre = (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>
+function rpcLibre(sb: ClienteLily): RpcLibre {
+  return sb.rpc as unknown as RpcLibre
+}
+
+/** Normaliza un sabor para compararlo: sin acentos, sin mayúsculas, sin dobles espacios. */
+export function llaveDeSabor(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Las masas que tiene la mesa, por sabor (llave normalizada → masas).
+ * Un sabor que no está en el mapa es «nadie las ha apuntado», no cero.
+ */
+export async function listarMasasMesa(sb: ClienteLily): Promise<Map<string, number>> {
+  const m = new Map<string, number>()
+  for (const f of await listarMasasMesaConNombre(sb)) m.set(llaveDeSabor(f.sabor), f.masas)
+  return m
+}
+
+/** Las mismas masas, con el sabor escrito como lo apuntó la mesa (para pintarlo). */
+export async function listarMasasMesaConNombre(sb: ClienteLily): Promise<{ sabor: string; masas: number }[]> {
+  const { data, error } = await (sb as unknown as {
+    from: (t: string) => { select: (c: string) => Promise<{ data: unknown; error: unknown }> }
+  })
+    .from('masas_mesa')
+    .select('sabor, masas')
+  if (error) throw error
+  return (data ?? []) as { sabor: string; masas: number }[]
+}
+
+/** Apunta cuántas masas hay de un sabor. `null` borra la cuenta. */
+export async function apuntarMasasMesa(sb: ClienteLily, sabor: string, masas: number | null): Promise<number | null> {
+  const { data, error } = await rpcLibre(sb)('fn_mesa_masas', { p_sabor: sabor, p_masas: masas })
+  if (error) throw error
+  return data === null ? null : Number(data)
+}
+
+/**
+ * «+ Hice 1 molde». Abona a lo que gerencia pidió de ese sabor; si no hay nada
+ * pedido, lo apunta en la orden del día «Lo hizo la mesa». Gasta una masa.
+ */
+export async function hiceUnMolde(
+  sb: ClienteLily,
+  sabor: string,
+  molde?: Molde,
+): Promise<{ item_id: string; armados: number; moldes: number; masas: number | null }> {
+  const { data, error } = await rpcLibre(sb)('fn_mesa_hice_molde', { p_sabor: sabor, p_molde: molde ?? null })
+  if (error) throw error
+  return data as { item_id: string; armados: number; moldes: number; masas: number | null }
+}
+
+/** «Me equivoqué, quitar 1»: deshace el último molde de hoy que no ha entrado al horno, y regresa la masa. */
+export async function quitarUnMolde(sb: ClienteLily, sabor: string): Promise<{ armados: number; masas: number | null }> {
+  const { data, error } = await rpcLibre(sb)('fn_mesa_quitar_molde', { p_sabor: sabor })
+  if (error) throw error
+  return data as { armados: number; masas: number | null }
+}
+
+/** La nota con la que la base marca lo que la mesa hizo sin que se lo pidieran. */
+export const NOTA_DE_LA_MESA = 'Lo hizo la mesa'
+
 /** Cómo va un sabor hoy en la mesa de producción, sumando todas sus órdenes. */
 export interface AvanceDeSabor {
   sabor: string
@@ -218,14 +292,19 @@ export interface AvanceDeSabor {
  *
  * El sabor se agrupa sin acentos ni mayúsculas porque es texto libre.
  */
-export function avanceDeProduccion(ordenes: OrdenDeProduccion[], hoy = new Date()): AvanceDeSabor[] {
-  const llave = (s: string) =>
-    s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+export function avanceDeProduccion(
+  ordenes: OrdenDeProduccion[],
+  hoy = new Date(),
+  /** Las masas de la mesa por sabor (`listarMasasMesa`). Sin mapa, se usan las del renglón. */
+  masasDeLaMesa?: Map<string, number>,
+): AvanceDeSabor[] {
   const por = new Map<string, AvanceDeSabor>()
   for (const o of ordenes) {
-    if (o.estado === 'cancelada' || diasHasta(o.fecha, hoy) > 0) continue
+    const dias = diasHasta(o.fecha, hoy)
+    // Lo de mañana todavía no es avance; lo de días pasados solo si sigue abierto.
+    if (o.estado === 'cancelada' || dias > 0 || (dias < 0 && o.estado === 'terminada')) continue
     for (const i of o.items) {
-      const k = llave(i.sabor)
+      const k = llaveDeSabor(i.sabor)
       const a = por.get(k)
       if (!a) {
         por.set(k, {
@@ -246,9 +325,11 @@ export function avanceDeProduccion(ordenes: OrdenDeProduccion[], hoy = new Date(
       }
     }
   }
+  if (masasDeLaMesa) {
+    for (const [k, a] of por) a.masas = masasDeLaMesa.get(k) ?? null
+  }
   return [...por.values()]
 }
-
 /**
  * Apunta cuántas masas le quedan a producción en un renglón.
  *
@@ -827,6 +908,7 @@ export function suscribirProduccion(sb: ClienteLily, onCambio: () => void): () =
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orden_produccion_items' }, avisar)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'produccion' }, avisar)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'encargos' }, avisar)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'masas_mesa' }, avisar)
       .subscribe((estado) => {
         if (apagado) return
         if (estado === 'CHANNEL_ERROR' || estado === 'TIMED_OUT' || estado === 'CLOSED') {
