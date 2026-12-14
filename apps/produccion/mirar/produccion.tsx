@@ -16,7 +16,7 @@
  * molde.
  */
 import { createRoot } from 'react-dom/client'
-import { Tarjeta, EncargosPorHora, ordenesPorDia } from '../src/vista'
+import { Mesa, Pantalla } from '../src/vista'
 import type { ItemDeProduccion, OrdenDeProduccion, Encargo } from '@lily/supabase'
 import '../src/index.css'
 
@@ -101,7 +101,8 @@ const ordenes: OrdenDeProduccion[] = [
   orden(815, '2026-10-20', [
     it('Pasta de Guayaba', { moldes: 6, armados: 4, enHorno: 2, horneados: 1, masas: 3 }),
     it('Queso de Bola', { moldes: 2, molde: 24, armados: 2, enHorno: 1, masas: 1 }),
-    it('Jamón y Queso', { moldes: 4, armados: 0 }),
+    // Queda una masa y faltan cuatro moldes: el recuadro tiene que gritar.
+    it('Jamón y Queso', { moldes: 4, armados: 0, masas: 1 }),
     it('Rosca de Queso Philadelphia', { moldes: 20, unidad: 'pieza', molde: null, armados: 8, enHorno: 8, masas: 2 }),
   ], 'Para el encargo de las 2', '12:00'),
   orden(816, '2026-10-21', [
@@ -113,40 +114,15 @@ const ordenes: OrdenDeProduccion[] = [
   orden(817, '2026-10-20', [it('Jamón y Queso', { moldes: 2 })], 'Cuando se pueda'),
 ]
 
-const dias = ordenesPorDia(ordenes, hoy)
-
 createRoot(document.getElementById('root')!).render(
-  <div className="bg-sa-cream-paper min-h-screen text-sa-green-ink">
-    <div className="p-6 space-y-5 max-w-5xl mx-auto">
-    <EncargosPorHora encargos={encargos} hoy={hoy} />
-    {dias.map((d) => (
-      <section key={d.fecha} className="space-y-5">
-        <div className="flex items-baseline gap-3 pt-1">
-          <h2
-            className={[
-              'font-display text-2xl',
-              d.vencido ? 'text-sa-green-deep' : d.hoy ? 'text-sa-green-ink' : 'text-sa-green-ink/55',
-            ].join(' ')}
-          >
-            {d.titulo}
-          </h2>
-          <div className="h-px flex-1 bg-sa-green-ink/10" />
-          <p className="font-mono text-xs uppercase tracking-wide text-sa-green-ink/45">
-            {d.faltan > 0 ? `faltan ${d.faltan}` : 'listo'}
-          </p>
-        </div>
-        {d.ordenes.map((o) => (
-          <Tarjeta
-            key={o.id}
-            orden={o}
-            ocupado={null}
-            ahora={hoy}
-            onMarcar={() => {}}
-            onApuntarMasas={() => {}}
-          />
-        ))}
-        </section>
-      ))}
-    </div>
-  </div>,
+  <Pantalla empleado={{ nombre: 'Producción' }} ordenes={ordenes} ahora={hoy} error={null} onSalir={() => {}}>
+    <Mesa
+      ordenes={ordenes}
+      encargos={encargos}
+      ahora={hoy}
+      ocupado={null}
+      onMarcar={() => {}}
+      onApuntarMasas={() => {}}
+    />
+  </Pantalla>,
 )

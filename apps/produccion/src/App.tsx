@@ -16,7 +16,7 @@ import {
 } from '@lily/supabase'
 import { CandadoDeEstacion } from '@lily/ui'
 import { mensajeDeError, crearPaciencia } from '@lily/utils'
-import { Tarjeta, EncargosPorHora, ordenesPorDia } from './vista'
+import { Mesa, Pantalla } from './vista'
 import { sb } from './lib/sb'
 
 /**
@@ -63,12 +63,19 @@ export default function App() {
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState<string | null>(null)
+  const [ahora, setAhora] = useState(() => new Date())
 
   useEffect(() => {
     void (async () => {
       setEmpleado(await empleadoDeLaSesion(sb))
       setRevisando(false)
     })()
+  }, [])
+
+  // El reloj de la cabecera y el «se pasó de las 12» de cada renglón.
+  useEffect(() => {
+    const t = setInterval(() => setAhora(new Date()), 30000)
+    return () => clearInterval(t)
   }, [])
 
   // Una relectura que falla al volver del bloqueo (el WiFi reconectando, el
@@ -176,109 +183,28 @@ export default function App() {
       />
     )
 
-  const dias = ordenesPorDia(ordenes)
-  const vencidos = dias.filter((d) => d.vencido).reduce((s, d) => s + d.faltan, 0)
-  const deHoy = dias.filter((d) => d.hoy).reduce((s, d) => s + d.faltan, 0)
-  const pendientes = dias.reduce((s, d) => s + d.faltan, 0)
-
-  // Un solo titular, y el más urgente: lo que se quedó de días pasados duele
-  // antes que lo de hoy, y lo de hoy antes que lo del sábado. Si dijera las
-  // tres cifras a la vez, de lejos no se leería ninguna.
-  const titular =
-    vencidos > 0
-      ? `Se quedaron ${vencidos} de antes`
-      : deHoy > 0
-        ? `Faltan ${deHoy} por hacer hoy`
-        : pendientes > 0
-          ? `Hoy nada · ${pendientes} para después`
-          : 'Todo al día'
-
   return (
-    <div className="min-h-screen bg-sa-cream-paper text-sa-green-ink">
-      {/* En el monitor de la mesa va en una fila; en un teléfono el titular
-          baja a su propio renglón, pero sigue siendo UN titular grande. */}
-      <header className="bg-sa-green-deep text-sa-cream px-4 md:px-6 py-4 md:py-5 flex flex-wrap items-center gap-x-5 gap-y-2">
-        <img
-          src={`${import.meta.env.BASE_URL}logo-negativo.png`}
-          alt="Hojaldras Lily"
-          className="h-12 md:h-16 w-auto"
+    <Pantalla
+      empleado={empleado}
+      ordenes={ordenes}
+      ahora={ahora}
+      error={error}
+      onSalir={() => void salirDeSesion(sb).then(() => setEmpleado(null))}
+    >
+      {cargando ? (
+        <p className="font-mono text-sm uppercase tracking-wide text-sa-green-ink/45 text-center py-16">
+          Cargando…
+        </p>
+      ) : (
+        <Mesa
+          ordenes={ordenes}
+          encargos={encargos}
+          ahora={ahora}
+          ocupado={ocupado}
+          onMarcar={(i, n) => void marcar(i, n)}
+          onApuntarMasas={(i, m) => void apuntar(i, m)}
         />
-        <div className="flex-1 min-w-[12rem]">
-          <p className="font-mono text-xs uppercase tracking-[0.25em] text-sa-banana">
-            Producción
-          </p>
-          <h1 className="font-display text-3xl md:text-4xl leading-none mt-1">{titular}</h1>
-        </div>
-        <button
-          onClick={() => void salirDeSesion(sb).then(() => setEmpleado(null))}
-          className="shrink-0 font-mono text-xs uppercase tracking-wide bg-sa-cream/10 hover:bg-sa-cream/20 rounded-full px-4 py-2 transition-colors"
-        >
-          {empleado.nombre} · Salir
-        </button>
-      </header>
-
-      <main className="p-4 md:p-6 space-y-5 max-w-5xl mx-auto">
-        {error && (
-          <p className="font-body bg-sa-strawberry/15 border-l-4 border-sa-strawberry rounded-sa px-4 py-3">
-            {error}
-          </p>
-        )}
-
-        {/* Lo encargado para hoy, por hora: es lo que decide qué se arma
-            primero. Va antes de las órdenes porque una orden sin hora se
-            puede hacer cuando sea; un encargo de las 12 no. */}
-        {!cargando && <EncargosPorHora encargos={encargos} />}
-
-        {cargando ? (
-          <p className="font-mono text-sm uppercase tracking-wide text-sa-green-ink/45 text-center py-16">
-            Cargando…
-          </p>
-        ) : ordenes.length === 0 ? (
-          <div className="text-center py-20">
-            <img
-              src={`${import.meta.env.BASE_URL}hojaldra.png`}
-              alt=""
-              className="h-32 mx-auto opacity-70 mb-5"
-            />
-            <p className="font-display text-3xl">No hay nada pendiente</p>
-            <p className="font-body text-sa-green-ink/60 mt-2 max-w-sm mx-auto">
-              Cuando gerencia mande a hacer algo, aparece aquí solo. No hace
-              falta recargar.
-            </p>
-          </div>
-        ) : (
-          dias.map((d) => (
-            <section key={d.fecha} className="space-y-5">
-              {/* El separador del día. Lo que se quedó de antes va en carmín
-                  profundo, que es el color de la alarma de la casa: el acento
-                  rosa se ve despintado a un metro (§4). */}
-              <div className="flex items-baseline gap-3 pt-1">
-                <h2
-                  className={[
-                    'font-display text-2xl',
-                    d.vencido ? 'text-sa-green-deep' : d.hoy ? 'text-sa-green-ink' : 'text-sa-green-ink/55',
-                  ].join(' ')}
-                >
-                  {d.titulo}
-                </h2>
-                <div className="h-px flex-1 bg-sa-green-ink/10" />
-                <p className="font-mono text-xs uppercase tracking-wide text-sa-green-ink/45">
-                  {d.faltan > 0 ? `faltan ${d.faltan}` : 'listo'}
-                </p>
-              </div>
-              {d.ordenes.map((o) => (
-                <Tarjeta
-                  key={o.id}
-                  orden={o}
-                  ocupado={ocupado}
-                  onMarcar={marcar}
-                  onApuntarMasas={apuntar}
-                />
-              ))}
-            </section>
-          ))
-        )}
-      </main>
-    </div>
+      )}
+    </Pantalla>
   )
 }
