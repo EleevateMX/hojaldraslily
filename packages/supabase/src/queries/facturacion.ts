@@ -363,3 +363,59 @@ export async function timbrarFolio(
 export async function facturasNominativasListar(sb: ClienteLily, desde: string, hasta: string): Promise<FacturaNominativa[]> {
   return (await rpc<FacturaNominativa[] | null>(sb, 'fn_facturas_nominativas_listar', { p_desde: desde, p_hasta: hasta })) ?? []
 }
+
+// --------------------------- Conciliación (Fei) ---------------------------
+//
+// ContaDigital manda. Mientras se gastan los timbres de Fei, algunos folios se
+// facturan en Fei (fuera del sistema). Para que el global de ContaDigital no
+// los vuelva a cobrar, se marcan por folio y el global los descuenta —igual
+// que a un nominado—. Ver `20261215130000_facturado_externo_fei.sql`.
+
+export type EstadoFacturacion = 'sin_facturar' | 'nominativa' | 'global' | 'fei'
+
+/** Un folio del periodo con su método y su estado de facturación. */
+export interface FolioConciliacion {
+  folio: number
+  fecha: string
+  hora: string
+  canal: string
+  /** Total de la nota. */
+  total: number
+  /** La parte de TARJETA (tarjeta + inbursa): lo que el global factura. */
+  total_tarjeta: number
+  /** Métodos de pago, separados por coma: `efectivo`, `tarjeta`, `tarjeta, efectivo`… */
+  metodos: string
+  estado: EstadoFacturacion
+}
+
+/** La conciliación de un periodo, folio por folio. */
+export async function conciliacionPeriodo(
+  sb: ClienteLily,
+  desde: string,
+  hasta: string,
+): Promise<FolioConciliacion[]> {
+  return (await rpc<FolioConciliacion[] | null>(sb, 'fn_conciliacion_periodo', { p_desde: desde, p_hasta: hasta })) ?? []
+}
+
+/** Marca un folio como facturado aparte (Fei): lo saca del global. */
+export async function marcarFolioFei(
+  sb: ClienteLily,
+  folio: number,
+  uuid?: string | null,
+  folioExterno?: string | null,
+): Promise<{ folio: number; estado: string; total_tarjeta: number }> {
+  return await rpc(sb, 'fn_folio_facturar_externo', {
+    p_folio: folio,
+    p_sistema: 'fei',
+    p_uuid: uuid ?? null,
+    p_folio_externo: folioExterno ?? null,
+  })
+}
+
+/** Quita la marca de Fei de un folio (vuelve a contar en el global). */
+export async function desmarcarFolioFei(
+  sb: ClienteLily,
+  folio: number,
+): Promise<{ folio: number; estado: string }> {
+  return await rpc(sb, 'fn_folio_desfacturar_externo', { p_folio: folio })
+}
