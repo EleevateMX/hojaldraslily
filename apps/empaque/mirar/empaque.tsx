@@ -13,7 +13,7 @@
  * sin hora, lo de mañana temprano y lo de otros días.
  */
 import { createRoot } from 'react-dom/client'
-import { Tablero, Pantalla, ComoVaProduccion, columnasDeEmpaque, esDeHoy } from '../src/vista'
+import { Tablero, Pantalla } from '../src/vista'
 import type { Encargo, ItemDeProduccion, OrdenDeProduccion } from '@lily/supabase'
 import '../src/index.css'
 
@@ -108,19 +108,14 @@ const ordenes: OrdenDeProduccion[] = [
   },
 ]
 
-const deHoy = columnasDeEmpaque(encargos, ahora).filter(esDeHoy).flatMap((c) => c.encargos)
-const listos = deHoy.filter((e) => e.empacado_at).length
-
 createRoot(document.getElementById('root')!).render(
   <Pantalla
     empleado={{ nombre: 'Empaque' }}
     ahora={ahora}
-    faltan={deHoy.length - listos}
-    listos={listos}
-    total={deHoy.length}
+    encargos={encargos}
+    ordenes={ordenes}
     error={null}
     onSalir={() => {}}
-    franja={<ComoVaProduccion ordenes={ordenes} ahora={ahora} />}
   >
     <Tablero encargos={encargos} ordenes={ordenes} ahora={ahora} ocupado={null} onEmpacar={() => {}} />
   </Pantalla>,

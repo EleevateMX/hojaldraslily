@@ -73,15 +73,17 @@ export function panQueViene(e: Encargo, avance: AvanceDeSabor[]): PanQueViene[] 
     const { sabor } = partirNombreDeVenta(i.producto)
     const a = por.get(llave(sabor)) ?? por.get(llave(i.producto))
     if (!a || a.horneados > 0 || vienen.some((v) => v.sabor === sabor)) continue
+    // La casa pidió quitar «producción todavía no empieza» (15/12): si de ese
+    // sabor no hay nada armado ni en el horno, no se marca como «esperando» —
+    // avisar de algo que ni ha empezado enseña a ignorar el aviso.
+    if (a.armados === 0 && a.enHorno === 0) continue
     const u = a.unidad === 'pieza' ? 'pieza' : 'molde'
     vienen.push({
       sabor,
       texto:
         a.enHorno > 0
           ? 'ya está en el horno'
-          : a.armados > 0
-            ? `en producción · van ${a.armados} de ${a.moldes} ${u}${a.moldes === 1 ? '' : 's'}`
-            : 'producción todavía no empieza',
+          : `en producción · van ${a.armados} de ${a.moldes} ${u}${a.moldes === 1 ? '' : 's'}`,
     })
   }
   return vienen
@@ -134,7 +136,6 @@ export function columnasDeEmpaque(encargos: Encargo[], hoy = new Date()): Column
   const horas = new Map<number, Encargo[]>()
   const sinHora: Encargo[] = []
   const manana: Encargo[] = []
-  const despues: Encargo[] = []
 
   for (const e of encargos) {
     const dias = e.fecha_entrega ? diasHasta(e.fecha_entrega, hoy) : 0
@@ -147,7 +148,9 @@ export function columnasDeEmpaque(encargos: Encargo[], hoy = new Date()): Column
         horas.set(k, [...(horas.get(k) ?? []), e])
       }
     } else if (dias === 1 && min !== null && min <= TEMPRANO_HASTA_MIN) manana.push(e)
-    else despues.push(e)
+    // Lo de más adelante (otros días) ya NO se muestra: la casa pidió (15/12)
+    // que Empaque sea solo lo del día —y lo de mañana temprano, que se prepara
+    // la tarde anterior—. Un encargo del sábado no es trabajo de hoy.
   }
 
   const cols: Columna[] = []
@@ -161,8 +164,6 @@ export function columnasDeEmpaque(encargos: Encargo[], hoy = new Date()): Column
     cols.push({ clave: 'sin-hora', tipo: 'sin-hora', minutos: null, titulo: 'Sin hora', sufijo: 'hoy', encargos: sinHora })
   if (manana.length)
     cols.push({ clave: 'manana', tipo: 'manana', minutos: null, titulo: 'Mañana', sufijo: 'antes 10:30', encargos: manana })
-  if (despues.length)
-    cols.push({ clave: 'despues', tipo: 'despues', minutos: null, titulo: 'Más adelante', sufijo: 'otros días', encargos: despues })
 
   for (const c of cols) c.encargos.sort(porHora)
   return cols
@@ -254,7 +255,7 @@ function PorEmpacar({
       {/* VA DE VIAJE cambia cómo se arma la caja: se grita antes de empacar. */}
       {e.para_viaje && (
         <p className="inline-block mt-2 font-display text-base text-sa-cream bg-sa-green-deep rounded-full px-3 py-0.5">
-          Va de viaje · sellado, sin glass
+          Va de viaje
         </p>
       )}
       {e.nota && (
@@ -284,22 +285,6 @@ function PorEmpacar({
       >
         {ocupado ? 'Guardando…' : 'Ya está empacado'}
       </button>
-    </article>
-  )
-}
-
-/**
- * Un encargo de otro día: solo quién, cuándo y cuánto. No es trabajo de hoy
- * y no lleva botón —empacarlo con días de anticipación es pan duro—, pero se
- * ve para que el sábado no sorprenda a nadie.
- */
-function Proximo({ e }: { e: Encargo }) {
-  return (
-    <article className="rounded-sa px-3 py-2 bg-white/70 border border-sa-green-ink/10">
-      <p className="font-display text-lg leading-tight text-sa-green-ink truncate">{e.cliente}</p>
-      <p className="font-mono text-[11px] uppercase tracking-wide text-sa-green-ink/50 mt-0.5">
-        {cuandoEnTarjeta(e, 'despues')} · {e.piezas} pieza{e.piezas === 1 ? '' : 's'}
-      </p>
     </article>
   )
 }
@@ -383,7 +368,7 @@ export function Tablero({
             (c.tipo === 'hora' && pendientes.some((e) => minutosDe(e) < ahoraMin)))
         const primera = c.tipo === 'hora' && pendientes.length ? minutosDe(pendientes[0]) : null
         const cuanto = primera !== null ? enCuanto(primera, ahoraMin) : null
-        const lejos = c.tipo === 'despues' || c.tipo === 'manana'
+        const lejos = c.tipo === 'manana'
         const pct = c.encargos.length ? Math.round((empacados.length / c.encargos.length) * 100) : 0
         const suma = loQueHayQueEmpacar(pendientes)
 
@@ -395,11 +380,9 @@ export function Tablero({
             ? 'flex-[0.5] min-w-[11rem]'
             : esSigue
               ? 'flex-[1.5] min-w-[20rem]'
-              : c.tipo === 'despues'
-                ? 'flex-[0.6] min-w-[12rem]'
-                : c.tipo === 'manana'
-                  ? 'flex-[0.8] min-w-[13rem]'
-                  : 'flex-1 min-w-[13rem]'
+              : c.tipo === 'manana'
+                ? 'flex-[0.8] min-w-[13rem]'
+                : 'flex-1 min-w-[13rem]'
 
         const cabeza = tarde
           ? 'bg-sa-green-deep text-sa-cream'
@@ -459,7 +442,7 @@ export function Tablero({
 
             {/* Lo que hay que sacar del mostrador para esta hora, sumado por
                 producto: quien empaca corta paquetes, no tarjetas. */}
-            {suma.length > 0 && c.tipo !== 'despues' && (
+            {suma.length > 0 && (
               <div className="px-3 py-2.5 flex flex-wrap gap-1.5 border-b border-sa-green-ink/10">
                 {suma.map((p) => {
                   const { sabor, medida } = partirNombreDeVenta(p.producto)
@@ -477,8 +460,7 @@ export function Tablero({
             )}
 
             <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
-              {c.tipo === 'despues' && pendientes.map((e) => <Proximo key={e.id} e={e} />)}
-              {c.tipo !== 'despues' && pendientes.map((e) => (
+              {pendientes.map((e) => (
                 <PorEmpacar
                   key={e.id}
                   e={e}
@@ -500,29 +482,64 @@ export function Tablero({
 }
 
 /**
- * «Cómo va producción»: una franja arriba del tablero con lo que la mesa de
- * producción lleva hecho hoy por sabor. Lo pidió la casa para que empaque se
- * entere sin ir a preguntar. No se pinta si hoy no hay órdenes.
+ * ① «Hoy hay que empacar»: el total del día por producto, sumando TODOS los
+ * encargos del día que todavía no se empacan. Lo pidió la casa arriba y en
+ * grande (15/12): «10 grandes, 10 Fiesta de 24, 20 pastelitos de lomo, 50
+ * bolitas…». Es lo que quien empaca corta del mostrador, de un vistazo y sin
+ * sumar tarjetas con el dedo.
  */
-export function ComoVaProduccion({ ordenes, ahora = new Date() }: { ordenes: OrdenDeProduccion[]; ahora?: Date }) {
+export function TotalDelDia({ encargos, ahora = new Date() }: { encargos: Encargo[]; ahora?: Date }) {
+  const pendientes = columnasDeEmpaque(encargos, ahora)
+    .flatMap((c) => c.encargos)
+    .filter((e) => !e.empacado_at)
+  const suma = loQueHayQueEmpacar(pendientes)
+  if (suma.length === 0) return null
+  return (
+    <div className="rounded-sa-lg bg-sa-cream-soft border-2 border-sa-banana/50 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-display text-xl text-sa-green-ink mr-1">Hoy hay que empacar:</span>
+        {suma.map((p) => {
+          const { sabor, medida } = partirNombreDeVenta(p.producto)
+          return (
+            <span key={p.producto_id} className="bg-white border-2 border-sa-banana/60 rounded-full px-3 py-1 font-body text-lg text-sa-green-ink">
+              <span className="font-display text-2xl tabular-nums">{p.cantidad}</span> {sabor}
+              {medida && <span className="text-sa-green-ink/50"> · {medida}</span>}
+            </span>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * ② «En camino»: lo que viene de atrás en UNA sola sección —lo que está en
+ * producción y lo que ya está en el horno, juntos— para que empaque sepa qué
+ * esperar sin ir a preguntar. La casa pidió unir «en producción» y «en el
+ * horno» (15/12): antes eran estados separados y repartidos. Lo que ya salió
+ * completo no va aquí (ya no viene en camino, ya llegó).
+ */
+export function EnCamino({ ordenes, ahora = new Date() }: { ordenes: OrdenDeProduccion[]; ahora?: Date }) {
   const avance = avanceDeProduccion(ordenes, ahora)
-  if (avance.length === 0) return null
+  const enCamino = avance
+    .map((a) => ({ a, enProd: Math.max(0, a.armados - a.enHorno - a.horneados) }))
+    .filter(({ a, enProd }) => enProd > 0 || a.enHorno > 0)
+  if (enCamino.length === 0) return null
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="font-display text-lg text-sa-green-ink mr-1">Cómo va producción:</span>
-      {avance.map((a) => {
+      <span className="font-display text-lg text-sa-green-ink mr-1">En camino:</span>
+      {enCamino.map(({ a, enProd }) => {
         const u = a.unidad === 'pieza' ? 'pzas' : 'moldes'
-        const [tono, estado] =
-          a.horneados > 0
-            ? ['bg-sa-mint/15 border-sa-mint/50 text-sa-mint', `ya salieron ${a.horneados}`]
-            : a.enHorno > 0
-              ? ['bg-sa-banana/15 border-sa-banana/60 text-[#8a5a22]', `${a.enHorno} en el horno`]
-              : a.armados > 0
-                ? ['bg-white border-sa-green/30 text-sa-green-deep', 'se está haciendo']
-                : ['bg-white border-sa-green-ink/15 text-sa-green-ink/60', 'no empieza']
+        const partes: string[] = []
+        if (enProd > 0) partes.push(`${enProd} en producción`)
+        if (a.enHorno > 0) partes.push(`${a.enHorno} en el horno`)
+        const enHorno = a.enHorno > 0 && enProd === 0
         return (
-          <span key={a.sabor} className={['rounded-full border px-3 py-1 font-body text-sm', tono].join(' ')}>
-            <b className="text-sa-green-ink">{a.sabor}</b> {a.armados} de {a.moldes} {u} · {estado}
+          <span
+            key={a.sabor}
+            className={['rounded-full border px-3 py-1 font-body text-sm', enHorno ? 'bg-sa-banana/15 border-sa-banana/60 text-[#8a5a22]' : 'bg-white border-sa-green/30 text-sa-green-deep'].join(' ')}
+          >
+            <b className="text-sa-green-ink">{a.sabor}</b> {partes.join(' · ')} <span className="text-sa-green-ink/45">({u})</span>
           </span>
         )
       })}
@@ -549,60 +566,44 @@ export function ComoVaProduccion({ ordenes, ahora = new Date() }: { ordenes: Ord
   )
 }
 
-/** La cabecera y el marco. Aparte para poder mirarla con datos de mentira. */
+/**
+ * La cabecera y el marco. La casa quitó (15/12) el titular «Faltan X por
+ * empacar» y el marcador «Listos hoy X de Y»: arriba va lo que de verdad se
+ * usa —el total del día por producto y lo que viene en camino—, no una cuenta.
+ * Aparte para poder mirarla con datos de mentira.
+ */
 export function Pantalla({
   empleado,
   ahora,
-  faltan,
-  listos,
-  total,
+  encargos,
+  ordenes,
   error,
   onSalir,
-  franja,
   children,
 }: {
   empleado: { nombre: string }
   ahora: Date
-  faltan: number
-  listos: number
-  total: number
+  encargos: Encargo[]
+  ordenes: OrdenDeProduccion[]
   error: string | null
   onSalir: () => void
-  /** Lo que va debajo de la leyenda: «cómo va producción». */
-  franja?: ReactNode
   children: ReactNode
 }) {
-  const pct = total ? Math.round((listos / total) * 100) : 0
-  const fecha = ahora.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })
+  const fechaCruda = ahora.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })
+  const fecha = fechaCruda.charAt(0).toUpperCase() + fechaCruda.slice(1)
   const reloj = ahora.toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' })
 
   return (
     <div className="h-screen flex flex-col bg-sa-cream-paper text-sa-green-ink">
-      <header className="bg-sa-green-deep text-sa-cream px-4 md:px-8 py-4 flex flex-wrap items-center gap-x-8 gap-y-3 shrink-0">
-        <img src={`${import.meta.env.BASE_URL}logo-negativo.png`} alt="Hojaldras Lily" className="h-12 md:h-16 w-auto" />
-        <div className="flex-1 min-w-[14rem]">
-          <p className="font-mono text-xs uppercase tracking-[0.25em] text-sa-banana">Empaque · {fecha}</p>
-          {/* El titular es la cola, no el total: «faltan 3» dice si hay algo que hacer. */}
-          <h1 className="font-display text-3xl md:text-5xl leading-none mt-1">
-            {faltan > 0 ? `Faltan ${faltan} por empacar` : total > 0 ? 'Todo empacado' : 'Nada apartado para hoy'}
-          </h1>
+      <header className="bg-sa-green-deep text-sa-cream px-4 md:px-8 py-3 flex items-center gap-x-5 shrink-0">
+        <img src={`${import.meta.env.BASE_URL}logo-negativo.png`} alt="Hojaldras Lily" className="h-10 md:h-12 w-auto" />
+        <div className="flex-1 min-w-0">
+          <p className="font-mono text-xs uppercase tracking-[0.25em] text-sa-banana">Empaque</p>
+          <h1 className="font-display text-2xl md:text-3xl leading-none mt-0.5">{fecha}</h1>
         </div>
-        {total > 0 && (
-          <div className="w-full sm:w-80 lg:w-[28rem]">
-            <div className="flex items-baseline justify-between">
-              <span className="font-mono text-xs uppercase tracking-wide text-sa-cream/70">Listos hoy</span>
-              <span className="font-display text-4xl leading-none">
-                {listos} <span className="text-2xl text-sa-cream/60">de {total}</span>
-              </span>
-            </div>
-            <div className="h-3 rounded-full bg-sa-cream/20 mt-2 overflow-hidden">
-              <div className="h-full bg-sa-cream rounded-full transition-all" style={{ width: `${pct}%` }} />
-            </div>
-          </div>
-        )}
         <div className="text-right">
           <p className="font-mono text-[11px] uppercase tracking-wide text-sa-cream/60">Ahora</p>
-          <p className="font-display text-4xl leading-none tabular-nums">{reloj}</p>
+          <p className="font-display text-2xl md:text-3xl leading-none tabular-nums">{reloj}</p>
         </div>
         <button
           onClick={onSalir}
@@ -616,8 +617,9 @@ export function Pantalla({
         {error && (
           <p className="font-body bg-sa-strawberry/15 border-l-4 border-sa-strawberry rounded-sa px-4 py-3">{error}</p>
         )}
+        <TotalDelDia encargos={encargos} ahora={ahora} />
+        <EnCamino ordenes={ordenes} ahora={ahora} />
         <Leyenda />
-        {franja}
       </div>
 
       <main className="flex-1 min-h-0 px-4 md:px-8 py-3">{children}</main>

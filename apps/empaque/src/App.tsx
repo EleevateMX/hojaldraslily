@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   listarEncargos,
   listarOrdenesDeProduccion,
@@ -14,7 +14,7 @@ import {
 } from '@lily/supabase'
 import { CandadoDeEstacion } from '@lily/ui'
 import { mensajeDeError, crearPaciencia } from '@lily/utils'
-import { Tablero, Pantalla, ComoVaProduccion, columnasDeEmpaque, esDeHoy } from './vista'
+import { Tablero, Pantalla } from './vista'
 import { sb } from './lib/sb'
 
 /**
@@ -108,16 +108,6 @@ export default function App() {
     }
   }, [empleado, cargar])
 
-  // Lo de HOY (incluye lo atrasado y lo de mañana temprano): es lo que cuenta
-  // en el titular y en «listos hoy». Lo de otros días se ve, pero no suma.
-  const { faltan, listos, total } = useMemo(() => {
-    const deHoy = columnasDeEmpaque(encargos, ahora)
-      .filter(esDeHoy)
-      .flatMap((c) => c.encargos)
-    const hechos = deHoy.filter((e) => e.empacado_at).length
-    return { faltan: deHoy.length - hechos, listos: hechos, total: deHoy.length }
-  }, [encargos, ahora])
-
   async function empacar(e: Encargo, empacado: boolean) {
     setOcupado(e.id)
     // Se pinta de una vez para que la tarjeta cambie al tocarla; si la base
@@ -165,12 +155,10 @@ export default function App() {
     <Pantalla
       empleado={empleado}
       ahora={ahora}
-      faltan={faltan}
-      listos={listos}
-      total={total}
+      encargos={encargos}
+      ordenes={ordenes}
       error={error}
       onSalir={() => void salirDeSesion(sb).then(() => setEmpleado(null))}
-      franja={<ComoVaProduccion ordenes={ordenes} ahora={ahora} />}
     >
       {cargando ? (
         <p className="font-mono text-sm uppercase tracking-wide text-sa-green-ink/45 text-center py-16">Cargando…</p>
