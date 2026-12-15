@@ -437,3 +437,18 @@ export async function resumenGlobalPeriodo(sb: ClienteLily, desde: string, hasta
   const filas = await rpc<ResumenGlobal[] | null>(sb, 'fn_facturacion_resumen_periodo', { p_desde: desde, p_hasta: hasta })
   return (filas && filas[0]) ?? { folios_periodo: 0, total_ventas: 0, total_facturado: 0, total_global: 0 }
 }
+
+/** El global de un periodo, separado por banco (para facturar por banco). */
+export interface ResumenBanco {
+  /** `tarjeta` (Banorte) · `inbursa` (Terminal 2) · `transferencia`. */
+  metodo: 'tarjeta' | 'inbursa' | 'transferencia'
+  ventas: number
+  facturado: number
+  /** ventas − facturado: lo que de ese banco va al global. */
+  para_global: number
+}
+
+/** El resumen del global por BANCO (Banorte / Inbursa / Transferencia). */
+export async function resumenPorBanco(sb: ClienteLily, desde: string, hasta: string): Promise<ResumenBanco[]> {
+  return (await rpc<ResumenBanco[] | null>(sb, 'fn_facturacion_resumen_por_banco', { p_desde: desde, p_hasta: hasta })) ?? []
+}

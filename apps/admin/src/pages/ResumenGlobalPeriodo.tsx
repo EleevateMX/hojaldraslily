@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { sb } from '../lib/sb'
 import {
-  resumenGlobalPeriodo, conciliacionPeriodo, marcarFolioFei, desmarcarFolioFei,
-  type ResumenGlobal, type FolioConciliacion,
+  resumenGlobalPeriodo, conciliacionPeriodo, resumenPorBanco, marcarFolioFei, desmarcarFolioFei,
+  type ResumenGlobal, type FolioConciliacion, type ResumenBanco,
 } from '@lily/supabase'
 import { mxn, mensajeDeError } from '@lily/utils'
 import { ErrorMsg, OkMsg, cx } from '../ui'
@@ -20,12 +20,19 @@ import { ErrorMsg, OkMsg, cx } from '../ui'
  *
  * `onCambio` avisa al padre para que recargue su lista y su «Total a facturar».
  */
+const NOMBRE_BANCO: Record<string, string> = {
+  tarjeta: 'Terminal 1 · Banorte',
+  inbursa: 'Terminal 2 · Inbursa',
+  transferencia: 'Transferencia',
+}
+
 export default function ResumenGlobalPeriodo({
   desde,
   hasta,
   onCambio,
   fuenteResumen,
   fuenteFolios,
+  fuenteBanco,
 }: {
   desde: string
   hasta: string
@@ -33,6 +40,7 @@ export default function ResumenGlobalPeriodo({
   /** Para el arnés: inyecta los datos sin tocar Supabase. */
   fuenteResumen?: (d: string, h: string) => Promise<ResumenGlobal>
   fuenteFolios?: (d: string, h: string) => Promise<FolioConciliacion[]>
+  fuenteBanco?: (d: string, h: string) => Promise<ResumenBanco[]>
 }) {
   // Memoizados a propósito (si no, parpadea, como pasó en Conciliación).
   const traerResumen = useMemo(
@@ -43,7 +51,12 @@ export default function ResumenGlobalPeriodo({
     () => fuenteFolios ?? ((d: string, h: string) => conciliacionPeriodo(sb, d, h)),
     [fuenteFolios],
   )
+  const traerBanco = useMemo(
+    () => fuenteBanco ?? ((d: string, h: string) => resumenPorBanco(sb, d, h)),
+    [fuenteBanco],
+  )
   const [resumen, setResumen] = useState<ResumenGlobal | null>(null)
+  const [porBanco, setPorBanco] = useState<ResumenBanco[]>([])
   const [restados, setRestados] = useState<FolioConciliacion[]>([])
   const [folioInput, setFolioInput] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -52,17 +65,19 @@ export default function ResumenGlobalPeriodo({
 
   const cargar = useCallback(async () => {
     try {
-      const [r, filas] = await Promise.all([
+      const [r, filas, bancos] = await Promise.all([
         traerResumen(desde, hasta),
         traerFolios(desde, hasta),
+        traerBanco(desde, hasta),
       ])
       setResumen(r)
       setRestados(filas.filter((f) => f.estado === 'fei'))
+      setPorBanco(bancos)
       setError(null)
     } catch (e) {
       setError(mensajeDeError(e))
     }
-  }, [desde, hasta, traerResumen, traerFolios])
+  }, [desde, hasta, traerResumen, traerFolios, traerBanco])
 
   useEffect(() => {
     void cargar()
@@ -126,6 +141,42 @@ export default function ResumenGlobalPeriodo({
           </div>
         ))}
       </div>
+
+      {/* Separado por banco: se facturará por banco. */}
+      {porBanco.length > 0 && (
+        <div className="mt-5 border-t border-sa-green-ink/10 pt-4">
+          <p className="font-display text-base text-sa-green-ink mb-1">Por banco</p>
+          <p className={`${cx.muted} text-sm mb-3`}>Se factura por banco: así va cada uno al global.</p>
+          <div className={cx.tableWrap}>
+            <table className={cx.table}>
+              <thead>
+                <tr className={cx.thead}>
+                  <th className={cx.th}>Banco</th>
+                  <th className={cx.thNum}>Ventas</th>
+                  <th className={cx.thNum}>Facturado</th>
+                  <th className={cx.thNum}>Al global</th>
+                </tr>
+              </thead>
+              <tbody>
+                {porBanco.map((b) => (
+                  <tr key={b.metodo} className={cx.tr}>
+                    <td className={cx.td}>{NOMBRE_BANCO[b.metodo] ?? b.metodo}</td>
+                    <td className={cx.tdNum}>{mxn(b.ventas)}</td>
+                    <td className={cx.tdNum}>{b.facturado > 0 ? mxn(b.facturado) : '—'}</td>
+                    <td className={`${cx.tdNum} font-display text-sa-green-deep`}>{mxn(b.para_global)}</td>
+                  </tr>
+                ))}
+                <tr className="border-t border-sa-green-ink/10 bg-sa-cream-soft/40">
+                  <td className={`${cx.td} font-display`}>Total</td>
+                  <td className={`${cx.tdNum} font-display`}>{mxn(porBanco.reduce((s, b) => s + b.ventas, 0))}</td>
+                  <td className={`${cx.tdNum} font-display`}>{mxn(porBanco.reduce((s, b) => s + b.facturado, 0))}</td>
+                  <td className={`${cx.tdNum} font-display text-sa-green-deep`}>{mxn(porBanco.reduce((s, b) => s + b.para_global, 0))}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Restar un folio ya facturado, para no duplicarlo al timbrar. */}
       <div className="mt-5 border-t border-sa-green-ink/10 pt-4">
