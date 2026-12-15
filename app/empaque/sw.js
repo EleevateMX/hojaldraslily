@@ -1,6 +1,6 @@
 // Generado por @lily/pwa. No editar a mano: se reescribe en cada build.
-const CASCO = ["/hojaldraslily/app/empaque/","/hojaldraslily/app/empaque/assets/index-DCU5rabG.css","/hojaldraslily/app/empaque/assets/index-DeUb12iQ.js"]
-const CACHE = 'lily-casco-' + "12qdd39"
+const CASCO = ["/hojaldraslily/app/empaque/","/hojaldraslily/app/empaque/assets/index-DCU5rabG.css","/hojaldraslily/app/empaque/assets/index-vB1rjWig.js"]
+const CACHE = 'lily-casco-' + "1rkiuec"
 
 self.addEventListener('install', (e) => {
   // Se instala pero NO se activa: espera a que la app diga que es seguro.
