@@ -143,10 +143,11 @@ export function FranjaProduccionCaja({ onEncargos }: { onEncargos: () => void })
   }, [])
 
   // Solo sondea cada 10 s; NO se suscribe a Realtime. El panel «Producción» de
-  // la cabecera ya tiene el canal `camino-del-pan`, y Supabase no deja dos
-  // suscriptores al mismo canal —el segundo tira «cannot add postgres_changes
-  // callbacks after subscribe()» y rompe la pantalla—. 10 s es de sobra para
-  // una banda de estado: el detalle en vivo está en el panel.
+  // la cabecera ya trae lo de vivo, y para una banda de estado 10 s es de
+  // sobra. (Antes esto además EVITABA un segundo canal `camino-del-pan`, que
+  // reventaba con «cannot add postgres_changes callbacks after subscribe()»;
+  // desde que `suscribirProduccion` usa un canal propio por suscripción eso ya
+  // no choca, pero la banda sigue bastándose con el sondeo.)
   useEffect(() => {
     void cargar()
     const t = setInterval(() => void cargar(), REFRESCO_MS)

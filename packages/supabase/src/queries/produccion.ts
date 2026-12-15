@@ -895,7 +895,25 @@ export function loQueHayQueEmpacarPorHora(encargos: Encargo[]): FranjaPorEmpacar
  * de Realtime (`20261019180000`) y Realtime respeta RLS: solo lo ve quien
  * entró con PIN, igual que la consulta.
  */
+/** Cuenta para darle a cada suscripción un canal con nombre propio (ver abajo). */
+let contadorDeCanales = 0
+
 export function suscribirProduccion(sb: ClienteLily, onCambio: () => void): () => void {
+  // Un nombre de canal PROPIO por suscripción, no uno compartido.
+  //
+  // `sb.channel(topico)` con un nombre repetido devuelve el canal que YA
+  // existe; y si ese canal ya pasó por `.subscribe()`, agregarle otro
+  // `.on('postgres_changes', …)` revienta con «cannot add postgres_changes
+  // callbacks after subscribe()». No es un error que se atrape: tira TODA la
+  // pantalla a blanco.
+  //
+  // Pasaba cuando dos componentes de la misma página se suscribían a la vez.
+  // En Admin → Producción, `ElHorno` y `LaMesa` lo hacen —`LaMesa` se agregó
+  // el 14/12 con las masas—: el segundo reusaba el canal del primero, ya
+  // suscrito, y lo volvía a `.on()`. Por eso el Admin salía en blanco al abrir
+  // Producción, y por eso empezó justo ese día. Con un nombre único por
+  // llamada cada quien tiene su canal y nadie pisa a nadie.
+  const topico = `camino-del-pan-${++contadorDeCanales}`
   let canal: ReturnType<ClienteLily['channel']> | null = null
   let apagado = false
   let reintento: ReturnType<typeof setTimeout> | null = null
@@ -910,7 +928,7 @@ export function suscribirProduccion(sb: ClienteLily, onCambio: () => void): () =
   const conectar = () => {
     if (apagado) return
     canal = sb
-      .channel('camino-del-pan')
+      .channel(topico)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'ordenes_produccion' }, avisar)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orden_produccion_items' }, avisar)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'produccion' }, avisar)
