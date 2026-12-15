@@ -60,6 +60,20 @@ import { sb } from '../../lib/sb'
  */
 const REFRESCO_MS = 10000
 
+/**
+ * Los panes POR PIEZA que la caja puede mandar a producir: pastelitos y
+ * bolitas, que se hornean al pedido y no salen de un molde. La casa pidió
+ * (15/12) poder mandarlos desde aquí, hasta abajo, con la cantidad TECLEADA.
+ * El nombre es el del producto en el catálogo, para que Producción y Empaque
+ * lo empaten por sabor.
+ */
+const PIEZAS_A_PRODUCIR = [
+  'Pastelitos de Jamón y Queso',
+  'Pastelitos de Lomo',
+  'Pastelitos solo queso',
+  'Bolitas de Queso Philadelphia',
+] as const
+
 /** ¿Este encargo es de los que se entregan hoy (o ya se pasaron)? */
 function esDeHoy(e: Encargo): boolean {
   if (!e.fecha_entrega) return true // "paso más tarde" es hoy
@@ -169,6 +183,9 @@ export function PanelDeProduccion() {
   const esGerencia = ['administrador', 'gerente'].includes(empleado?.rol ?? '')
   const [pedido, setPedido] = useState<Record<string, number>>({})
   const [molde, setMolde] = useState<Molde>(48)
+  // Lo que se pide POR PIEZA (pastelitos y bolitas): no sale de un molde, se
+  // hornea al pedido, y la casa pidió teclear la cantidad (no picar «+»).
+  const [pedidoPiezas, setPedidoPiezas] = useState<Record<string, number>>({})
   const [mandando, setMandando] = useState(false)
 
   const base = import.meta.env.BASE_URL
@@ -240,20 +257,31 @@ export function PanelDeProduccion() {
   }, [encargos])
 
   const aMandar = useMemo(() => Object.values(pedido).reduce((s, n) => s + n, 0), [pedido])
+  const aMandarPiezas = useMemo(
+    () => Object.values(pedidoPiezas).reduce((s, n) => s + n, 0),
+    [pedidoPiezas],
+  )
 
   async function mandar() {
-    const items = Object.entries(pedido)
+    const moldesItems = Object.entries(pedido)
       .filter(([, n]) => n > 0)
       .map(([sabor, moldes]) => ({ sabor, moldes, molde }))
+    // Las piezas van con `unidad: 'pieza'` y sin molde: así Producción las pide
+    // en piezas y no inventa cuadros que no existen.
+    const piezasItems = Object.entries(pedidoPiezas)
+      .filter(([, n]) => n > 0)
+      .map(([sabor, moldes]) => ({ sabor, moldes, unidad: 'pieza' as const }))
+    const items = [...moldesItems, ...piezasItems]
     if (items.length === 0) return
     setMandando(true)
     try {
       await mandarAProducir(sb, items)
-      setAviso(
-        `Mandados a hacer ${aMandar} molde${aMandar === 1 ? '' : 's'} de ${molde}` +
-          ` (${aMandar * molde} cuadros). Ya salió en la pantalla de Producción.`,
-      )
+      const partes: string[] = []
+      if (aMandar > 0) partes.push(`${aMandar} molde${aMandar === 1 ? '' : 's'} de ${molde} (${aMandar * molde} cuadros)`)
+      if (aMandarPiezas > 0) partes.push(`${aMandarPiezas} pieza${aMandarPiezas === 1 ? '' : 's'} (pastelitos/bolitas)`)
+      setAviso(`Mandados a hacer ${partes.join(' y ')}. Ya salió en la pantalla de Producción.`)
       setPedido({})
+      setPedidoPiezas({})
       setError(null)
       await cargarResumen()
     } catch (e) {
@@ -465,9 +493,12 @@ export function PanelDeProduccion() {
 
             {/* ── 5. MANDAR A HACER ── solo gerencia: un cajero no decide qué
                 se hornea. Va al final porque es lo que menos veces se hace. */}
-            {esGerencia && sabores.length > 0 && (
+            {esGerencia && (
               <section className="px-4 py-4 border-t border-sa-green-ink/10 bg-sa-cream-soft/50">
                 <p className="font-display text-lg text-sa-green-ink mb-1">Mandar a hacer</p>
+
+                {sabores.length > 0 && (
+                  <>
                 <p className="font-body text-xs text-sa-green-ink/55 mb-3">
                   Se pide en moldes. El tamaño de los paquetes se decide
                   después, conforme se vendan.
@@ -530,10 +561,43 @@ export function PanelDeProduccion() {
                     {aMandar > 0 ? `${aMandar} × ${molde} = ${aMandar * molde} cuadros` : ''}
                   </span>
                 </div>
+                  </>
+                )}
+
+                {/* Pastelitos y bolitas: se hornean al pedido, no salen de un
+                    molde, y se piden por PIEZA con la cantidad tecleada. Van
+                    hasta abajo, como pidió la casa. */}
+                <div className={sabores.length > 0 ? 'mt-4 pt-3 border-t border-sa-green-ink/10' : ''}>
+                  <p className="font-body text-xs text-sa-green-ink/55 mb-2">
+                    Pastelitos y bolitas · se piden por pieza (teclea cuántas)
+                  </p>
+                  {PIEZAS_A_PRODUCIR.map((sabor) => {
+                    const n = pedidoPiezas[sabor] ?? 0
+                    return (
+                      <div key={sabor} className="flex items-center gap-2 py-1.5">
+                        <p className="font-body text-sm text-sa-green-ink flex-1 min-w-0 truncate">{sabor}</p>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          value={n > 0 ? n : ''}
+                          onChange={(ev) => {
+                            const v = Math.max(0, Math.floor(Number(ev.target.value) || 0))
+                            setPedidoPiezas((p) => ({ ...p, [sabor]: v }))
+                          }}
+                          placeholder="0"
+                          className="w-20 h-9 rounded-sa border border-sa-green-ink/20 text-center font-mono text-sm tabular-nums shrink-0"
+                          aria-label={`Cuántas piezas de ${sabor}`}
+                        />
+                        <span className="font-mono text-[10px] uppercase tracking-wide text-sa-green-ink/45 w-9 shrink-0">pzas</span>
+                      </div>
+                    )
+                  })}
+                </div>
 
                 <button
                   onClick={() => void mandar()}
-                  disabled={mandando || aMandar === 0}
+                  disabled={mandando || (aMandar === 0 && aMandarPiezas === 0)}
                   className="w-full mt-3 h-12 rounded-sa-lg bg-sa-green text-sa-cream font-display text-lg disabled:opacity-40 active:scale-95 transition-all"
                 >
                   {mandando ? 'Mandando…' : 'Mandar a producción'}
