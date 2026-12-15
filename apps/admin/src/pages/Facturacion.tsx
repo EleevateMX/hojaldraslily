@@ -12,6 +12,7 @@ import { PageHeader, Loading, ErrorMsg, OkMsg, Panel, Field, Chip, cx } from '..
 import FacturacionCliente from './FacturacionCliente'
 import FacturacionDesglose from './FacturacionDesglose'
 import FacturacionConciliacion from './FacturacionConciliacion'
+import ResumenGlobalPeriodo from './ResumenGlobalPeriodo'
 
 /**
  * Admin → Facturación: la factura GLOBAL con ContaDigital (Isyconta), en tres
@@ -647,17 +648,25 @@ export default function Facturacion({
           )}
         </div>
 
+        {sub === 'periodo' && (
+          <div className="mt-5">
+            <ResumenGlobalPeriodo desde={desde} hasta={hasta} onCambio={() => void cargar()} />
+          </div>
+        )}
+
         <div className="mt-5 flex flex-wrap items-center gap-6">
-          {numFolios !== null && (
+          {numFolios !== null && sub !== 'periodo' && (
             <div>
               <p className={cx.label}>Folios del periodo</p>
               <p className="font-display text-2xl text-sa-green-ink">{numFolios}</p>
             </div>
           )}
-          <div>
-            <p className={cx.label}>Total a facturar</p>
-            <p className="font-display text-2xl text-sa-green-ink">{mxn(totalMostrado)}</p>
-          </div>
+          {sub !== 'periodo' && (
+            <div>
+              <p className={cx.label}>Total a facturar</p>
+              <p className="font-display text-2xl text-sa-green-ink">{mxn(totalMostrado)}</p>
+            </div>
+          )}
           <div className="ml-auto">
             {yaTimbrada ? (
               <div className="text-right">

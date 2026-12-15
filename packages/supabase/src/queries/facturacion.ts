@@ -419,3 +419,21 @@ export async function desmarcarFolioFei(
 ): Promise<{ folio: number; estado: string }> {
   return await rpc(sb, 'fn_folio_desfacturar_externo', { p_folio: folio })
 }
+
+/** El resumen de 4 números del global por periodo. */
+export interface ResumenGlobal {
+  /** Folios del periodo con algo facturable (terminal o transferencia). */
+  folios_periodo: number
+  /** Total de ventas por terminal (tarjeta+inbursa) y transferencia. El efectivo va aparte. */
+  total_ventas: number
+  /** Lo ya facturado (nominado, amparado por otro global, o marcado en Fei). */
+  total_facturado: number
+  /** Lo que timbraría el global: total_ventas − total_facturado. */
+  total_global: number
+}
+
+/** El resumen del global de un periodo (para el panel de 4 números). */
+export async function resumenGlobalPeriodo(sb: ClienteLily, desde: string, hasta: string): Promise<ResumenGlobal> {
+  const filas = await rpc<ResumenGlobal[] | null>(sb, 'fn_facturacion_resumen_periodo', { p_desde: desde, p_hasta: hasta })
+  return (filas && filas[0]) ?? { folios_periodo: 0, total_ventas: 0, total_facturado: 0, total_global: 0 }
+}
