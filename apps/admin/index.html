@@ -4,6 +4,69 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Hojaldras Lily — Admin</title>
+    <!--
+      Red de seguridad contra la PÁGINA EN BLANCO.
+
+      Si el programa truena al arrancar —un navegador viejo que no entiende
+      algo, un archivo que no cargó—, React nunca pinta nada y la pantalla se
+      queda en blanco: nadie sabe si está cargando, si no hay internet o si se
+      rompió. Esto corre ANTES que el programa (script clásico, no módulo) y
+      atrapa el error para enseñar algo legible en vez del lienzo vacío, con el
+      detalle técnico para poder arreglarlo. Es diminuto y a prueba de sí mismo.
+    -->
+    <script>
+      (function () {
+        var puesto = false
+        function mostrar(titulo, detalle) {
+          try {
+            if (puesto) return
+            var raiz = document.getElementById('root') || document.body
+            if (!raiz || raiz.children.length) return // si la app ya pintó, no la pisamos
+            puesto = true
+            var caja = document.createElement('div')
+            caja.style.cssText =
+              'max-width:640px;margin:24px auto;padding:20px;border:2px solid #A8123A;border-radius:14px;' +
+              'background:#FDF6E3;color:#4A3A52;font:15px/1.5 system-ui,-apple-system,sans-serif'
+            var h = document.createElement('p')
+            h.textContent = 'No se pudo abrir esta pantalla.'
+            h.style.cssText = 'font-size:19px;font-weight:700;margin:0 0 8px'
+            var p = document.createElement('p')
+            p.textContent =
+              'Casi siempre se arregla recargando. Si sigue igual, el navegador puede estar desactualizado.'
+            p.style.cssText = 'margin:0 0 14px'
+            var b = document.createElement('button')
+            b.textContent = 'Recargar'
+            b.style.cssText =
+              'background:#A8123A;color:#FDF6E3;border:0;border-radius:10px;padding:10px 18px;font-size:15px;font-weight:600;cursor:pointer'
+            b.onclick = function () {
+              location.reload()
+            }
+            var pre = document.createElement('pre')
+            pre.setAttribute('data-arranque-error', '1')
+            pre.textContent = (titulo || 'Error') + '\n' + (detalle || '')
+            pre.style.cssText =
+              'white-space:pre-wrap;word-break:break-word;margin:16px 0 0;padding:10px;border-radius:8px;' +
+              'background:rgba(74,58,82,.06);color:#4A3A52;font:11px/1.45 ui-monospace,monospace;max-height:40vh;overflow:auto'
+            caja.appendChild(h)
+            caja.appendChild(p)
+            caja.appendChild(b)
+            caja.appendChild(pre)
+            raiz.appendChild(caja)
+          } catch (e) {}
+        }
+        window.addEventListener('error', function (e) {
+          var d = ''
+          if (e && e.filename) d += e.filename + ':' + (e.lineno || 0) + ':' + (e.colno || 0) + '\n'
+          if (e && e.error && e.error.stack) d += e.error.stack
+          else if (e && e.message) d += e.message
+          mostrar(e && e.message ? String(e.message) : 'Error de script', d)
+        })
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e && e.reason
+          mostrar('Promesa sin atender', r && r.stack ? r.stack : String(r))
+        })
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>
