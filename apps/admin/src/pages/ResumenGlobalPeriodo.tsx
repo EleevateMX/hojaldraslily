@@ -30,6 +30,7 @@ export default function ResumenGlobalPeriodo({
   desde,
   hasta,
   onCambio,
+  bancoActivo,
   fuenteResumen,
   fuenteFolios,
   fuenteBanco,
@@ -37,6 +38,8 @@ export default function ResumenGlobalPeriodo({
   desde: string
   hasta: string
   onCambio?: () => void
+  /** El banco que se va a timbrar: resalta su renglón en la tabla por banco. */
+  bancoActivo?: string
   /** Para el arnés: inyecta los datos sin tocar Supabase. */
   fuenteResumen?: (d: string, h: string) => Promise<ResumenGlobal>
   fuenteFolios?: (d: string, h: string) => Promise<FolioConciliacion[]>
@@ -158,14 +161,21 @@ export default function ResumenGlobalPeriodo({
                 </tr>
               </thead>
               <tbody>
-                {porBanco.map((b) => (
-                  <tr key={b.metodo} className={cx.tr}>
-                    <td className={cx.td}>{NOMBRE_BANCO[b.metodo] ?? b.metodo}</td>
-                    <td className={cx.tdNum}>{mxn(b.ventas)}</td>
-                    <td className={cx.tdNum}>{b.facturado > 0 ? mxn(b.facturado) : '—'}</td>
-                    <td className={`${cx.tdNum} font-display text-sa-green-deep`}>{mxn(b.para_global)}</td>
-                  </tr>
-                ))}
+                {porBanco.map((b) => {
+                  const activo = bancoActivo === b.metodo
+                  return (
+                    <tr key={b.metodo} className={`${cx.tr} ${activo ? 'bg-sa-green/10' : ''}`}>
+                      <td className={cx.td}>
+                        {activo && <span aria-hidden className="mr-1 text-sa-green">▸</span>}
+                        {NOMBRE_BANCO[b.metodo] ?? b.metodo}
+                        {activo && <span className="ml-2 text-xs text-sa-green">(se va a timbrar)</span>}
+                      </td>
+                      <td className={cx.tdNum}>{mxn(b.ventas)}</td>
+                      <td className={cx.tdNum}>{b.facturado > 0 ? mxn(b.facturado) : '—'}</td>
+                      <td className={`${cx.tdNum} font-display ${activo ? 'text-sa-green' : 'text-sa-green-deep'}`}>{mxn(b.para_global)}</td>
+                    </tr>
+                  )
+                })}
                 <tr className="border-t border-sa-green-ink/10 bg-sa-cream-soft/40">
                   <td className={`${cx.td} font-display`}>Total</td>
                   <td className={`${cx.tdNum} font-display`}>{mxn(porBanco.reduce((s, b) => s + b.ventas, 0))}</td>

@@ -78,6 +78,9 @@ Deno.serve(async (req) => {
     total?: number; periodicidad?: string
     ambiente?: string; solo_guardar?: boolean; comentario?: string
     prefactura_id?: string; renglon_unico?: boolean
+    // Qué banco se timbra (solo en 'periodo'): 'tarjeta' (Banorte) | 'inbursa'
+    // (Terminal 2) | 'transferencia'. Vacío = global combinada (como antes).
+    banco?: string
   }
   try { body = await req.json() } catch { return falla(400, 'cuerpo', 'JSON inválido') }
 
@@ -100,6 +103,7 @@ Deno.serve(async (req) => {
     body.periodicidad = pf.periodicidad
     body.comentario = pf.comentario ?? undefined
     body.renglon_unico = pf.renglon_unico
+    body.banco = pf.banco ?? undefined
     body.solo_guardar = false
   }
 
@@ -141,12 +145,20 @@ Deno.serve(async (req) => {
     const desde = (body.desde ?? '').trim(), hasta = (body.hasta ?? '').trim()
     if (!esFecha(desde) || !esFecha(hasta)) return falla(400, 'periodo', 'Falta el rango (desde/hasta, YYYY-MM-DD)')
     if (hasta < desde) return falla(400, 'periodo', 'El fin del periodo es antes del inicio')
-    const { data: ventas, error: eVentas } = await sb.rpc('fn_facturacion_periodo', { p_desde: desde, p_hasta: hasta })
+    // Por banco (Banorte/Inbursa/Transferencia) o combinada. Cada banco es su
+    // propia global, con su propio FolioOriginal, para timbrar una por banco.
+    const banco = (body.banco ?? '').trim()
+    if (banco && !['tarjeta', 'inbursa', 'transferencia'].includes(banco)) {
+      return falla(400, 'banco', 'Banco no reconocido (tarjeta | inbursa | transferencia)')
+    }
+    const { data: ventas, error: eVentas } = banco
+      ? await sb.rpc('fn_facturacion_periodo_banco', { p_desde: desde, p_hasta: hasta, p_banco: banco })
+      : await sb.rpc('fn_facturacion_periodo', { p_desde: desde, p_hasta: hasta })
     if (eVentas) return falla(500, 'ventas', `No se pudo leer el periodo: ${eVentas.message}`)
-    if (!ventas || ventas.length === 0) return falla(400, 'sin_ventas', `No hay ventas por facturar entre el ${desde} y el ${hasta}`)
+    if (!ventas || ventas.length === 0) return falla(400, 'sin_ventas', `No hay ventas por facturar entre el ${desde} y el ${hasta}${banco ? ` por ${banco}` : ''}`)
     lineas = (ventas as { folio: number; total: number }[]).map((v) => ({ folio: v.folio, total: redondea(v.total) }))
     total = redondea(lineas.reduce((s, l) => s + l.total, 0))
-    folioOriginal = `GLOBAL-${soloDigitos(desde)}-${soloDigitos(hasta)}`
+    folioOriginal = `GLOBAL-${soloDigitos(desde)}-${soloDigitos(hasta)}${banco ? `-${banco.toUpperCase()}` : ''}`
     tipo = 'periodo'; periodoDesde = desde; periodoHasta = hasta; fechaFila = hasta; periodicidadGlobal = periodicidadPedida
   } else if (modo === 'manual') {
     const desde = (body.desde ?? '').trim(), hasta = (body.hasta ?? '').trim()
@@ -310,6 +322,7 @@ Deno.serve(async (req) => {
       comentario: comentario || null, renglon_unico: renglonUnico,
       pdf_link: res.PdfLink ?? null, xml_link: res.XmlLink ?? null,
       mensaje: res.Mensaje ?? null, respuesta: res as unknown,
+      banco: (body.banco ?? '').trim() || null,
       creado_por: user?.id ?? null, updated_at: new Date().toISOString(),
     }
     // Timbrar una prefactura ACTUALIZA su fila (de 'pendiente' a 'timbrada');
@@ -334,8 +347,9 @@ Deno.serve(async (req) => {
     // global. Una PREFACTURA no ampara folios (todavía no es la factura real), y
     // 'manual' tampoco (es un importe, no una lista).
     if (guardada && lineas.length > 0 && !esPrefactura) {
+      const bancoAmparo = (body.banco ?? '').trim() || 'todos'
       await sb.from('facturas_globales_folios').insert(
-        lineas.map((l) => ({ factura_id: (guardada as { id: string }).id, folio_venta: l.folio })),
+        lineas.map((l) => ({ factura_id: (guardada as { id: string }).id, folio_venta: l.folio, banco: bancoAmparo })),
       )
     }
     return json(200, { ok: true, prefactura: preGuardada, factura: guardada })

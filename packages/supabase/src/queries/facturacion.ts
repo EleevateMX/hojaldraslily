@@ -58,9 +58,22 @@ export interface VentaDelPeriodo extends VentaDelDia {
   fecha: string
 }
 
-/** Qué se factura en un rango de fechas: las ventas pagadas, una por folio. */
-export async function ventasDelPeriodo(sb: ClienteLily, desde: string, hasta: string): Promise<VentaDelPeriodo[]> {
-  return (await rpc<VentaDelPeriodo[] | null>(sb, 'fn_facturacion_periodo', { p_desde: desde, p_hasta: hasta })) ?? []
+/**
+ * Qué se factura en un rango de fechas: las ventas pagadas, una por folio.
+ * Con `banco` ('tarjeta'|'inbursa'|'transferencia') trae solo la parte de ese
+ * banco, para timbrar la global por banco.
+ */
+export async function ventasDelPeriodo(
+  sb: ClienteLily,
+  desde: string,
+  hasta: string,
+  banco?: string,
+): Promise<VentaDelPeriodo[]> {
+  return (await rpc<VentaDelPeriodo[] | null>(
+    sb,
+    banco ? 'fn_facturacion_periodo_banco' : 'fn_facturacion_periodo',
+    banco ? { p_desde: desde, p_hasta: hasta, p_banco: banco } : { p_desde: desde, p_hasta: hasta },
+  )) ?? []
 }
 
 /** El historial de facturas globales en un rango de fechas. */
@@ -190,12 +203,12 @@ export type PeriodicidadGlobal = '02' | '03' | '04' // semanal | quincenal | men
  */
 export async function timbrarPeriodo(
   sb: ClienteLily,
-  args: { desde: string; hasta: string; periodicidad?: PeriodicidadGlobal; ambiente?: 'pro' | 'pruebas'; soloGuardar?: boolean; comentario?: string; renglonUnico?: boolean },
+  args: { desde: string; hasta: string; periodicidad?: PeriodicidadGlobal; ambiente?: 'pro' | 'pruebas'; soloGuardar?: boolean; comentario?: string; renglonUnico?: boolean; banco?: string },
 ): Promise<ResultadoTimbrado> {
   return invocarFn<ResultadoTimbrado>(sb, 'contadigital-facturar', {
     modo: 'periodo', desde: args.desde, hasta: args.hasta,
     periodicidad: args.periodicidad, ambiente: args.ambiente, solo_guardar: args.soloGuardar,
-    comentario: args.comentario, renglon_unico: args.renglonUnico,
+    comentario: args.comentario, renglon_unico: args.renglonUnico, banco: args.banco,
   })
 }
 
