@@ -11,7 +11,6 @@ import { periodoCobertura, type CoberturaPeriodo } from '@lily/supabase'
 import { PageHeader, Loading, ErrorMsg, OkMsg, Panel, Field, Chip, cx } from '../ui'
 import FacturacionCliente from './FacturacionCliente'
 import FacturacionDesglose from './FacturacionDesglose'
-import FacturacionConciliacion from './FacturacionConciliacion'
 import ResumenGlobalPeriodo from './ResumenGlobalPeriodo'
 
 /**
@@ -306,7 +305,7 @@ export default function Facturacion({
 } = {}) {
   // Global (a público en general), nominativa (a un cliente) o el desglose
   // informativo por método (para que contabilidad vea qué timbrar).
-  const [modo, setModo] = useState<'global' | 'cliente' | 'desglose' | 'conciliacion'>('global')
+  const [modo, setModo] = useState<'global' | 'cliente' | 'desglose'>('global')
   const [sub, setSub] = useState<SubModo>('dia')
 
   const [fecha, setFecha] = useState(hoyMerida)
@@ -486,7 +485,7 @@ export default function Facturacion({
       />
 
       <div className="flex flex-wrap gap-2">
-        {([['global', 'Factura global'], ['cliente', 'Facturar a un cliente'], ['desglose', 'Desglose por método'], ['conciliacion', 'Conciliación (Fei)']] as const).map(([m, label]) => (
+        {([['global', 'Factura global'], ['cliente', 'Facturar a un cliente'], ['desglose', 'Desglose por método']] as const).map(([m, label]) => (
           <button
             key={m}
             onClick={() => setModo(m)}
@@ -498,9 +497,7 @@ export default function Facturacion({
         ))}
       </div>
 
-      {modo === 'conciliacion' ? (
-        <FacturacionConciliacion />
-      ) : modo === 'desglose' ? (
+      {modo === 'desglose' ? (
         <FacturacionDesglose alTimbrarManual={timbrarComoManual} />
       ) : modo === 'cliente' ? <FacturacionCliente /> : (
       <>
