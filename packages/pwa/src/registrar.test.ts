@@ -22,12 +22,23 @@ function montarNavegadorFalso() {
   const oyentes: Record<string, (() => void)[]> = {}
   const esperando = { postMessage: (m: string) => mensajes.push(m) }
 
+  // ¿Hay versión nueva publicada en el servidor que esta pestaña todavía no
+  // ha descubierto? El navegador solo la revela cuando alguien le pide
+  // `reg.update()`: ahí abajo es lo que destapa `registro.waiting`.
+  let nuevaEnServidor = false
+
   const registro = {
     waiting: null as typeof esperando | null,
     installing: null as { addEventListener: (e: string, cb: () => void) => void } | null,
     addEventListener: (ev: string, cb: () => void) => {
       ;(oyentes[`reg:${ev}`] ??= []).push(cb)
     },
+    // `reg.update()` del navegador: va a buscar `sw.js`. Si hay versión nueva
+    // publicada, la deja esperando; si no, no pasa nada.
+    update: vi.fn(() => {
+      if (nuevaEnServidor) registro.waiting = esperando
+      return Promise.resolve()
+    }),
   }
 
   const sw = {
@@ -42,16 +53,36 @@ function montarNavegadorFalso() {
 
   const recargas = { n: 0 }
 
+  const docOyentes: Record<string, (() => void)[]> = {}
+  const documento = {
+    visibilityState: 'visible' as 'visible' | 'hidden',
+    addEventListener: (ev: string, cb: () => void) => {
+      ;(docOyentes[ev] ??= []).push(cb)
+    },
+    removeEventListener: () => {},
+  }
+
   vi.stubGlobal('navigator', sw ? { serviceWorker: sw } : {})
   vi.stubGlobal('window', {
     location: { reload: () => recargas.n++ },
     addEventListener: () => {},
+    removeEventListener: () => {},
   })
+  vi.stubGlobal('document', documento)
   vi.stubGlobal('import', undefined)
 
   return {
     mensajes,
     recargas,
+    /** Simula que YA hay versión nueva publicada, pero nadie la ha instalado:
+     *  esta pestaña solo la verá si vuelve a buscar (`reg.update()`). */
+    publicanEnElServidor() {
+      nuevaEnServidor = true
+    },
+    /** Simula que la app vuelve al frente (la despiertan en el teléfono). */
+    vuelveAlFrente() {
+      for (const cb of docOyentes['visibilitychange'] ?? []) cb()
+    },
     /**
      * Simula que el navegador terminó de instalar una versión nueva y avisó,
      * que es lo que pasa cuando la actualización la encuentra ESTA pestaña.
@@ -203,5 +234,50 @@ describe('registrarPwa: la actualización que instaló otra pestaña', () => {
     await vi.advanceTimersByTimeAsync(120_000)
 
     expect(falso.mensajes).toEqual(['ACTIVAR_YA'])
+  })
+})
+
+describe('registrarPwa: la pestaña que se queda abierta (el Admin en blanco)', () => {
+  // El caso real: el Admin abierto en el teléfono, horas después de un deploy.
+  // Ninguna otra pestaña instaló la versión nueva, así que no hay `reg.waiting`
+  // que mirar; y sin navegar, el navegador no vuelve a pedir `sw.js` por su
+  // cuenta. La pestaña se quedaba con la versión vieja —la que truena al abrir
+  // Producción— hasta cerrar y abrir a mano. Ahora el vigía va a BUSCARLA.
+  it('la encuentra sola aunque nadie la haya instalado: vuelve a buscar sw.js', async () => {
+    registrarPwa({ base: '/' })
+    await vi.advanceTimersByTimeAsync(0)
+
+    falso.publicanEnElServidor()
+    // A los 10 s el vigía solo re-mira (y no hay waiting todavía).
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(falso.mensajes).toEqual([])
+
+    // Al completar el minuto va a buscar: ahí destapa la versión nueva.
+    await vi.advanceTimersByTimeAsync(50_000)
+    expect(falso.mensajes).toEqual(['ACTIVAR_YA'])
+  })
+
+  it('la busca en el acto cuando la app vuelve al frente, sin esperar el minuto', async () => {
+    registrarPwa({ base: '/' })
+    await vi.advanceTimersByTimeAsync(0)
+
+    falso.publicanEnElServidor()
+    falso.vuelveAlFrente()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(falso.mensajes).toEqual(['ACTIVAR_YA'])
+  })
+
+  // Buscar no es activar: encontrar la versión antes no debe saltarse el
+  // candado que protege a la caja y al kiosko a media venta.
+  it('aunque la encuentre al volver al frente, no la activa si no es seguro', async () => {
+    registrarPwa({ activarCuando: () => false, base: '/' })
+    await vi.advanceTimersByTimeAsync(0)
+
+    falso.publicanEnElServidor()
+    falso.vuelveAlFrente()
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(falso.mensajes).toEqual([])
   })
 })
