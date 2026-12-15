@@ -31,7 +31,7 @@ import {
   type MetodoAnticipo,
 } from '@lily/supabase'
 import { SelectorDeHora, type TicketData } from '@lily/ui'
-import { obtenerTerminal } from '@lily/payments'
+import { obtenerTerminal, type VoucherTerminal } from '@lily/payments'
 import { usePosStore } from '@/store/posStore'
 import { mxn, mensajeDeError, urlDeFoto, medidaDeVenta } from '@lily/utils'
 import { sb } from '@/lib/sb'
@@ -284,6 +284,11 @@ export function Encargos() {
   const limpiarOrden = usePosStore((x) => x.limpiarOrden)
   const itemsEnCarrito = usePosStore((x) => x.items)
   const empleado = usePosStore((x) => x.empleado)
+  // Contexto de caja para cobrar un encargo con tarjeta POR LA PINPAD (igual
+  // que el carrito): el servidor crea la orden al aprobar y necesita saber de
+  // qué sucursal/almacén/corte sale.
+  const almacen = usePosStore((x) => x.almacen)
+  const corte = usePosStore((x) => x.corte)
   const setNombreCliente = usePosStore((x) => x.setNombreCliente)
   const setModificacion = usePosStore((x) => x.setModificacion)
 
@@ -434,26 +439,18 @@ export function Encargos() {
   }
 
   /**
-   * Cobra el encargo (saldo, por el camino de siempre que cae en el corte) y
-   * saca la nota por el navegador, con el anticipo ya descontado. Devuelve el
-   * saldo cobrado. Lo comparten el cobro directo de respaldo y «Cobrar y
-   * entregar»: escrito dos veces, la nota de uno y la del otro se separan.
+   * Arma la nota (TicketData) de un encargo cobrado. Si la terminal cobró, su
+   * voucher va PEGADO en la nota (la casa lo fijó así). El folio numérico pinta
+   * «(encargo #N)»; sin folio aún, solo el nombre.
    */
-  async function cobrarYSacarNota(e: Encargo, metodo: 'efectivo' | 'tarjeta'): Promise<number> {
-    const saldo = await cobrarEncargo(sb, e.id, metodo)
-    // `fn_encargo_cobrar` dejó el encargo `pagado` y le escribió su `orden_id`
-    // y su `folio`. Se releen los dos: el folio para la nota, y el orden_id
-    // para sacar el ticket POR LA MISMA VÍA que cualquier venta —la cola de la
-    // térmica—, no por el navegador. Antes esto pasaba `null` y caía al camino
-    // del navegador, que imprimía la nota DOS veces (tira duplicada); con el
-    // orden_id, la térmica saca UN trabajo y queda registrado en Admin.
-    const { data: row } = await sb
-      .from('encargos')
-      .select('folio, orden_id')
-      .eq('id', e.id)
-      .single()
-    const ticket: TicketData = {
-      folio: (row?.folio as number | null) ?? '—',
+  function notaDeEncargo(
+    e: Encargo,
+    folio: number | string,
+    metodo: 'efectivo' | 'tarjeta',
+    voucher: VoucherTerminal | null = null,
+  ): TicketData {
+    return {
+      folio,
       fecha: new Date(),
       cajero: empleado?.nombre,
       canal: 'Caja',
@@ -464,14 +461,76 @@ export function Encargos() {
       })),
       anticipo: e.anticipo || undefined,
       clienteNombre:
-        row?.folio != null ? `${e.cliente} (encargo #${row.folio})` : e.cliente,
+        typeof folio === 'number' ? `${e.cliente} (encargo #${folio})` : e.cliente,
       metodoPago: metodo === 'efectivo' ? 'Efectivo' : 'Terminal 1',
+      tarjeta: voucher ?? undefined,
     }
-    // Con orden_id va por la cola de la térmica (un solo trabajo, confirmado en
-    // Admin); si la sucursal no tiene térmica, `sacarTicket` cae al navegador y
-    // saca UNA nota. Una u otra, nunca dos.
-    await sacarTicket((row?.orden_id as string | null) ?? null, ticket)
+  }
+
+  /**
+   * Cobra el SALDO del encargo (efectivo, o tarjeta por registro manual) con
+   * `fn_encargo_cobrar`, y saca la nota por la cola de la térmica. Devuelve el
+   * saldo cobrado. Para tarjeta POR LA PINPAD se usa `cobrarEncargoTarjeta`.
+   */
+  async function cobrarYSacarNota(e: Encargo, metodo: 'efectivo' | 'tarjeta'): Promise<number> {
+    const saldo = await cobrarEncargo(sb, e.id, metodo)
+    // `fn_encargo_cobrar` dejó el encargo `pagado` con su `orden_id` y `folio`.
+    // Se releen: el folio para la nota, y el orden_id para sacar el ticket POR
+    // LA MISMA VÍA que cualquier venta —la cola de la térmica—, un solo trabajo
+    // confirmado en Admin (antes caía al navegador y salía la tira duplicada).
+    const { data: row } = await sb
+      .from('encargos')
+      .select('folio, orden_id')
+      .eq('id', e.id)
+      .single()
+    const nota = notaDeEncargo(e, (row?.folio as number | null) ?? '—', metodo)
+    await sacarTicket((row?.orden_id as string | null) ?? null, nota)
     return saldo
+  }
+
+  /**
+   * Cobra el encargo con TARJETA mandando el importe a la PINPAD de Banorte
+   * (agente DLL, por cola), igual que el carrito. El SERVIDOR decide el importe
+   * y, al aprobar, crea la orden y registra la venta; aquí solo se muestra el
+   * overlay «Cobra en la terminal» y se espera. Devuelve:
+   *  - `pinpad`    → aprobó: orden, folio y voucher para la nota.
+   *  - `manual`    → la terminal no está conectada: hay que cobrar a mano y
+   *                  registrar como tarjeta (el respaldo de siempre).
+   *  - `rechazado` → la tarjeta no pasó / sin respuesta: no se registró nada.
+   */
+  async function cobrarEncargoTarjeta(
+    e: Encargo,
+  ): Promise<
+    | { via: 'pinpad'; ordenId: string | null; folio: number | null; voucher: VoucherTerminal | null }
+    | { via: 'manual' }
+    | { via: 'rechazado'; mensaje: string }
+  > {
+    // Sin contexto de caja (almacén/corte) no se puede armar el cobro de
+    // terminal: se cae al cobro manual, que no lo necesita.
+    if (!almacen || !corte) return { via: 'manual' }
+    const saldo = Math.max(0, (e.total ?? 0) - (e.anticipo ?? 0))
+    setEnTerminal(saldo)
+    let r
+    try {
+      r = await obtenerTerminal(sb).cobrar({
+        encargo: {
+          encargo_id: e.id,
+          sucursal_id: almacen.sucursal_id,
+          almacen_id: almacen.id,
+          canal: 'pos',
+          corte_id: corte.id,
+          tarjeta: saldo,
+          items: e.items.map((i) => ({ producto_id: i.producto_id, cantidad: i.cantidad })),
+        },
+        idempotencyKey: crypto.randomUUID(),
+        empleadoId: empleado?.id ?? null,
+      })
+    } finally {
+      setEnTerminal(null)
+    }
+    if (r.ok) return { via: 'pinpad', ordenId: r.ordenId || null, folio: r.folio, voucher: r.voucher }
+    if (r.estado === 'no_configurado') return { via: 'manual' }
+    return { via: 'rechazado', mensaje: r.mensaje }
   }
 
   /**
@@ -484,7 +543,30 @@ export function Encargos() {
   async function cobrarDirecto(e: Encargo, metodo: 'efectivo' | 'tarjeta') {
     setOcupado(e.id)
     try {
-      const saldo = await cobrarYSacarNota(e, metodo)
+      if (metodo === 'tarjeta') {
+        // TARJETA → la pinpad. El servidor cobra y registra al aprobar.
+        const r = await cobrarEncargoTarjeta(e)
+        if (r.via === 'rechazado') {
+          setError(r.mensaje)
+          return
+        }
+        if (r.via === 'pinpad') {
+          await sacarTicket(r.ordenId, notaDeEncargo(e, r.folio ?? '—', 'tarjeta', r.voucher))
+          setCobroDirecto(null)
+          setError(null)
+          setAviso(`Cobrado con terminal a ${e.cliente}. Entró al corte del turno.`)
+          await cargar(false)
+          return
+        }
+        // La terminal no está conectada: se cobra a mano y se registra.
+        const saldoM = await cobrarYSacarNota(e, 'tarjeta')
+        setCobroDirecto(null)
+        setError(null)
+        setAviso(`La terminal no está conectada: cobra ${mxn(saldoM)} en la pinpad a mano. Quedó registrado.`)
+        await cargar(false)
+        return
+      }
+      const saldo = await cobrarYSacarNota(e, 'efectivo')
       setCobroDirecto(null)
       setError(null)
       setAviso(
@@ -509,7 +591,35 @@ export function Encargos() {
   async function cobrarYEntregar(e: Encargo, metodo: 'efectivo' | 'tarjeta') {
     setOcupado(e.id)
     try {
-      const saldo = await cobrarYSacarNota(e, metodo)
+      if (metodo === 'tarjeta') {
+        // TARJETA → la PINPAD de Banorte (no se cobra a mano ni se marca pagado
+        // sin cargar la tarjeta). El servidor crea la orden y registra la venta
+        // al aprobar; luego se entrega y sale la nota con su voucher.
+        const r = await cobrarEncargoTarjeta(e)
+        if (r.via === 'rechazado') {
+          setError(r.mensaje)
+          return
+        }
+        if (r.via === 'pinpad') {
+          await marcarEncargoEntregado(sb, e.id)
+          await sacarTicket(r.ordenId, notaDeEncargo(e, r.folio ?? '—', 'tarjeta', r.voucher))
+          setEntregarRapido(null)
+          setError(null)
+          setAviso(`Cobrado con terminal y entregado a ${e.cliente}. Pasó al historial.`)
+          await cargar(false)
+          return
+        }
+        // La terminal no está conectada: se cobra a mano en la pinpad y se
+        // registra como tarjeta; igual se entrega.
+        const saldoM = await cobrarYSacarNota(e, 'tarjeta')
+        await marcarEncargoEntregado(sb, e.id)
+        setEntregarRapido(null)
+        setError(null)
+        setAviso(`La terminal no está conectada: cobra ${mxn(saldoM)} en la pinpad a mano. Entregado a ${e.cliente}, pasó al historial.`)
+        await cargar(false)
+        return
+      }
+      const saldo = await cobrarYSacarNota(e, 'efectivo')
       // Recién cobrado queda 'pagado'; marcarlo entregado lo cierra al historial.
       await marcarEncargoEntregado(sb, e.id)
       setEntregarRapido(null)
