@@ -13,6 +13,14 @@ import {
 } from '@lily/supabase'
 
 /**
+ * La ventana de «mañana temprano» que Empaque prepara la tarde anterior: de las
+ * 9:00 a las 10:30 a.m. La casa la acotó por abajo (videos 15/12): un encargo
+ * de mañana a las 7:00 no se empaca hoy. El tope (10:30) vive en
+ * `TEMPRANO_HASTA_MIN`, compartido con Producción y Admin.
+ */
+const TEMPRANO_DESDE_MIN = 9 * 60
+
+/**
  * Lo que se PINTA en la mesa de empaque: el tablero por horas.
  *
  * Vive aparte de `App.tsx` por la misma razón que la vista de Producción:
@@ -147,7 +155,7 @@ export function columnasDeEmpaque(encargos: Encargo[], hoy = new Date()): Column
         const k = Math.floor(min / 60) * 60
         horas.set(k, [...(horas.get(k) ?? []), e])
       }
-    } else if (dias === 1 && min !== null && min <= TEMPRANO_HASTA_MIN) manana.push(e)
+    } else if (dias === 1 && min !== null && min >= TEMPRANO_DESDE_MIN && min <= TEMPRANO_HASTA_MIN) manana.push(e)
     // Lo de más adelante (otros días) ya NO se muestra: la casa pidió (15/12)
     // que Empaque sea solo lo del día —y lo de mañana temprano, que se prepara
     // la tarde anterior—. Un encargo del sábado no es trabajo de hoy.
