@@ -441,10 +441,17 @@ export function Encargos() {
    */
   async function cobrarYSacarNota(e: Encargo, metodo: 'efectivo' | 'tarjeta'): Promise<number> {
     const saldo = await cobrarEncargo(sb, e.id, metodo)
-    // El folio se asignó recién al cobrar (antes era null). Se relee para
-    // ponerlo en la nota; si por lo que sea no llega, el papel sale sin él en
-    // vez de con un «#null».
-    const { data: row } = await sb.from('encargos').select('folio').eq('id', e.id).single()
+    // `fn_encargo_cobrar` dejó el encargo `pagado` y le escribió su `orden_id`
+    // y su `folio`. Se releen los dos: el folio para la nota, y el orden_id
+    // para sacar el ticket POR LA MISMA VÍA que cualquier venta —la cola de la
+    // térmica—, no por el navegador. Antes esto pasaba `null` y caía al camino
+    // del navegador, que imprimía la nota DOS veces (tira duplicada); con el
+    // orden_id, la térmica saca UN trabajo y queda registrado en Admin.
+    const { data: row } = await sb
+      .from('encargos')
+      .select('folio, orden_id')
+      .eq('id', e.id)
+      .single()
     const ticket: TicketData = {
       folio: (row?.folio as number | null) ?? '—',
       fecha: new Date(),
@@ -460,9 +467,10 @@ export function Encargos() {
         row?.folio != null ? `${e.cliente} (encargo #${row.folio})` : e.cliente,
       metodoPago: metodo === 'efectivo' ? 'Efectivo' : 'Terminal 1',
     }
-    // Sin id de orden: la nota sale por el navegador (cobrarEncargo no devuelve
-    // la orden para encolar en la térmica).
-    void sacarTicket(null, ticket)
+    // Con orden_id va por la cola de la térmica (un solo trabajo, confirmado en
+    // Admin); si la sucursal no tiene térmica, `sacarTicket` cae al navegador y
+    // saca UNA nota. Una u otra, nunca dos.
+    await sacarTicket((row?.orden_id as string | null) ?? null, ticket)
     return saldo
   }
 
@@ -1010,15 +1018,16 @@ export function Encargos() {
             </label>
 
             {esEdicionPagada && (
-              /* Ya pagado y la casa decidió poder cambiarlo igual: se avisa que
-                 el cambio corrige el ENCARGO, no la venta ya cobrada (el corte y
-                 el inventario se quedan con el pedido original). Para ajustar el
-                 cobro se usa «Modificar». */
+              /* Ya pagado y la casa decidió poder cambiarlo igual, sin PIN: el
+                 cambio corrige el ENCARGO, no la venta ya cobrada (el corte y el
+                 inventario se quedan con el pedido original). El ajuste del cobro
+                 —cobrar la diferencia— era el módulo «Modificar» con PIN, parado
+                 por ahora; mientras, lo extra se cobra con «Agregar más». */
               <div className="rounded-sa border border-sa-green-deep/30 bg-sa-strawberry/10 px-4 py-3">
                 <p className="font-body text-sm text-sa-green-deep">
                   Este encargo <b>ya está pagado</b>. Si cambias lo que lleva, se
                   corrige el encargo pero la venta y el corte quedan con el pedido
-                  original. Para ajustar el cobro usa «Modificar».
+                  original. Para cobrar algo de más, usa «Agregar más».
                 </p>
               </div>
             )}
@@ -1350,16 +1359,20 @@ export function Encargos() {
                                    de la caja (con PIN de gerencia)—, solo
                                    Entregar, que lo saca de pendientes. */
                                 <>
-                                  {/* Editar un pagado: solo los datos —nombre,
-                                      hora de entrega, nota—. Lo que lleva queda
-                                      bloqueado (cambiarlo es modificar la venta).
-                                      Mata el parche de poner notas «CAMBIO
-                                      HORARIO» en un encargo ya pagado. */}
+                                  {/* Editar un pagado EN LA MISMA PESTAÑA, sin
+                                      PIN: nombre, teléfono, fecha, hora, nota y
+                                      también LO QUE LLEVA. Corrige el encargo; la
+                                      venta ya cobrada y el corte no se mueven.
+                                      (El módulo «Modificar» con PIN —cancela la
+                                      vieja, rearma la nueva y cobra la diferencia—
+                                      se dejó montado y parado: la casa pidió
+                                      quitarle la clave por ahora y reactivarlo
+                                      después.) */}
                                   <button
                                     onClick={() => abrirEdicion(e)}
                                     disabled={ocupado === e.id}
                                     className={`${btn} border border-sa-green-ink/15 text-sa-green-ink/70`}
-                                    title="Cambiar el nombre, la hora de entrega o la nota de este encargo ya pagado"
+                                    title="Cambiar cualquier dato de este encargo ya pagado —incluso lo que lleva— aquí mismo, sin PIN"
                                   >
                                     Editar
                                   </button>
@@ -1375,20 +1388,17 @@ export function Encargos() {
                                   >
                                     Agregar más
                                   </button>
-                                  {/* Modificar: cambiar LO QUE LLEVA de un
-                                      encargo ya pagado (quitar, cambiar, más).
-                                      Pide PIN de gerencia y reusa el camino de
-                                      modificar una venta: cancela la vieja, arma
-                                      la nueva y cobra la diferencia. Solo del
-                                      turno actual. */}
-                                  <button
-                                    onClick={() => setModificando(e)}
-                                    disabled={ocupado === e.id}
-                                    className={`${btn} border border-sa-green-ink/15 text-sa-green-ink/70`}
-                                    title="Cambiar lo que lleva este encargo ya pagado (quitar, cambiar, agregar): cobra la diferencia con PIN de gerencia"
-                                  >
-                                    Modificar
-                                  </button>
+                                  {/* El botón «Modificar» con PIN de gerencia
+                                      (→ caja en modo «Modificando»: cancela la
+                                      vieja, rearma la nueva y cobra la diferencia,
+                                      solo del turno actual) se quitó por ahora:
+                                      la casa pidió modificar SIN clave, aquí
+                                      mismo, con «Editar» de arriba. El módulo
+                                      sigue montado en el código —el estado
+                                      `modificando`, `autorizarModificacion` y su
+                                      ModalAutorizacion, más abajo— para
+                                      reactivarlo después: basta volver a cablear
+                                      un botón a `setModificando(e)`. */}
                                   {/* Eliminar un pagado DEVUELVE: el dinero sale
                                       del corte y el pan vuelve al inventario. Lo
                                       autoriza gerencia con su PIN (abre el modal)
@@ -1557,8 +1567,11 @@ export function Encargos() {
         onCobrar={(monto, metodo) => void confirmarAnticipo(monto, metodo)}
       />
 
-      {/* PIN de gerencia para modificar un encargo pagado. Al autorizar, manda a
-          la caja en modo «Modificando». */}
+      {/* Módulo «Modificar» con PIN (al autorizar manda a la caja en modo
+          «Modificando»: cancela la vieja, rearma la nueva y cobra la
+          diferencia). PARADO por ahora —la casa pidió modificar sin clave, en
+          la pestaña, con «Editar»—. Se deja montado para reactivarlo después:
+          basta cablear un botón a `setModificando(e)`; mientras, nada lo abre. */}
       <ModalAutorizacion
         open={modificando !== null}
         accion={`modificar el encargo de ${modificando?.cliente ?? ''}`}
