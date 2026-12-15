@@ -112,17 +112,16 @@ function etiquetaMetodoTicket(m: string | null, esRappi: boolean): string {
 }
 
 /**
- * Qué hacer con el voucher de la terminal, según lo que puso Admin.
+ * Qué hacer con el voucher de la terminal.
  *
- *   - `'siempre'`   — sale un voucher chico aparte al cobrar con tarjeta.
- *   - `'preguntar'` — la caja pregunta antes de imprimirlo (por omisión).
- *   - `'nota'`      — no sale aparte; va embebido en la nota (como antes).
- *
- * Vive en `parametros.ticket` y se carga con `cargarDatosDelTicket`. Lo lee la
- * caja para decidir si embeber el voucher en la nota o sacarlo aparte.
+ * La casa lo fijó (15/12): el voucher va SIEMPRE pegado en la nota, sin
+ * preguntar ni sacarlo aparte. La caja ya no llama a esto —embebe el voucher
+ * directo— y `imprimirVoucherBanorte` (el voucher suelto por la cola) quedó
+ * dormido por si algún día se quiere volver a sacarlo aparte. El modo por
+ * omisión es `'nota'` para que, si algo lo llegara a leer, no mienta.
  */
 export function modoVoucher(): 'siempre' | 'preguntar' | 'nota' {
-  return negocioCargado.voucherImpresion ?? 'preguntar'
+  return negocioCargado.voucherImpresion ?? 'nota'
 }
 
 /**
