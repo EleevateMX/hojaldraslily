@@ -8,14 +8,13 @@ import {
   diasHasta,
   crearEncargo,
   editarEncargo,
-  editarDatosEncargo,
   ordenModificableDeEncargo,
   cobrarEncargo,
   registrarAnticipo,
   marcarEncargoDeViaje,
   marcarEncargoEntregado,
   clientePorTelefono,
-  cancelarEncargo,
+  eliminarEncargo,
   marcarEncargoNoVino,
   reactivarEncargo,
   etiquetaEstadoEncargo,
@@ -183,6 +182,14 @@ export function Tarjeta({
               Pendiente de pago
             </p>
           )}
+          {/* Quién lo eliminó: en el Historial, un cancelado por «Eliminar»
+              dice de quién fue la mano. Es lo que pidió la casa para poder
+              preguntar después. */}
+          {e.eliminado_por && (
+            <p className="font-mono text-xs uppercase tracking-wide text-sa-green-deep mt-1">
+              Eliminado por {e.eliminado_por}
+            </p>
+          )}
         </div>
         {/* Envuelve en vez de desbordarse: en una tableta caben Cancelar,
             Editar, Anticipo y Cobrar, y si no caben en una fila bajan a la
@@ -229,6 +236,16 @@ export function Encargos() {
   // modificar una venta. Null = cerrado.
   const [modificando, setModificando] = useState<Encargo | null>(null)
 
+  // El encargo que se va a «Cobrar y entregar» de un jalón: al tocar el botón
+  // se despliegan Efectivo / Terminal, y al elegir se cobra, sale la nota y se
+  // marca entregado (pasa al historial). Guarda a cuál encargo aplica.
+  const [entregarRapido, setEntregarRapido] = useState<string | null>(null)
+
+  // El encargo PAGADO que se va a eliminar: devolver pide PIN de gerencia, así
+  // que abre el modal de autorización. Null = cerrado. (Uno sin pagar se
+  // elimina directo, sin PIN.)
+  const [eliminarPagado, setEliminarPagado] = useState<Encargo | null>(null)
+
   // Formulario de apartar / editar. `editando` guarda el id del encargo que se
   // está editando (null = se está apartando uno nuevo): el mismo formulario
   // sirve para las dos cosas.
@@ -240,7 +257,6 @@ export function Encargos() {
   const [editandoEstado, setEditandoEstado] = useState<Encargo['estado'] | null>(null)
   // Lo que lleva el encargo que se edita, para enseñarlo en solo lectura cuando
   // ya está pagado (no se puede cambiar aquí, pero sí verlo).
-  const [itemsEdicion, setItemsEdicion] = useState<Encargo['items']>([])
   const [cliente, setCliente] = useState('')
   const [telefono, setTelefono] = useState('')
   const [paraViaje, setParaViaje] = useState(false)
@@ -418,45 +434,49 @@ export function Encargos() {
   }
 
   /**
+   * Cobra el encargo (saldo, por el camino de siempre que cae en el corte) y
+   * saca la nota por el navegador, con el anticipo ya descontado. Devuelve el
+   * saldo cobrado. Lo comparten el cobro directo de respaldo y «Cobrar y
+   * entregar»: escrito dos veces, la nota de uno y la del otro se separan.
+   */
+  async function cobrarYSacarNota(e: Encargo, metodo: 'efectivo' | 'tarjeta'): Promise<number> {
+    const saldo = await cobrarEncargo(sb, e.id, metodo)
+    // El folio se asignó recién al cobrar (antes era null). Se relee para
+    // ponerlo en la nota; si por lo que sea no llega, el papel sale sin él en
+    // vez de con un «#null».
+    const { data: row } = await sb.from('encargos').select('folio').eq('id', e.id).single()
+    const ticket: TicketData = {
+      folio: (row?.folio as number | null) ?? '—',
+      fecha: new Date(),
+      cajero: empleado?.nombre,
+      canal: 'Caja',
+      items: e.items.map((i) => ({
+        cantidad: i.cantidad,
+        nombre: i.producto,
+        precioUnitario: i.precio_unitario,
+      })),
+      anticipo: e.anticipo || undefined,
+      clienteNombre:
+        row?.folio != null ? `${e.cliente} (encargo #${row.folio})` : e.cliente,
+      metodoPago: metodo === 'efectivo' ? 'Efectivo' : 'Terminal 1',
+    }
+    // Sin id de orden: la nota sale por el navegador (cobrarEncargo no devuelve
+    // la orden para encolar en la térmica).
+    void sacarTicket(null, ticket)
+    return saldo
+  }
+
+  /**
    * Cobro directo del encargo, SIN pasar por el carrito.
    *
    * Es el respaldo para cuando el carrito no se puede armar (un renglón salió
-   * del menú). Cobra el saldo por el mismo camino de siempre (`cobrarEncargo`,
-   * que cae en el corte del turno) y saca la nota por el navegador —con el
-   * anticipo ya descontado—, porque cobrar un encargo también merece su papel.
+   * del menú). Cobra el saldo y saca la nota, dejándolo «pagado · pendiente de
+   * entrega».
    */
   async function cobrarDirecto(e: Encargo, metodo: 'efectivo' | 'tarjeta') {
     setOcupado(e.id)
     try {
-      const saldo = await cobrarEncargo(sb, e.id, metodo)
-      // El folio se asignó recién al cobrar (antes era null). Se relee para
-      // ponerlo en la nota; si por lo que sea no llega, el papel sale sin él
-      // en vez de con un «#null».
-      const { data: row } = await sb
-        .from('encargos')
-        .select('folio')
-        .eq('id', e.id)
-        .single()
-      const folioAsignado = (row?.folio as number | null) ?? '—'
-      const ticket: TicketData = {
-        folio: folioAsignado,
-        fecha: new Date(),
-        cajero: empleado?.nombre,
-        canal: 'Caja',
-        items: e.items.map((i) => ({
-          cantidad: i.cantidad,
-          nombre: i.producto,
-          precioUnitario: i.precio_unitario,
-        })),
-        anticipo: e.anticipo || undefined,
-        clienteNombre:
-          row?.folio != null ? `${e.cliente} (encargo #${row.folio})` : e.cliente,
-        metodoPago: metodo === 'efectivo' ? 'Efectivo' : 'Terminal 1',
-      }
-      // Sin id de orden: la nota sale por el navegador (cobrarEncargo no
-      // devuelve la orden para encolar en la térmica). Es el camino de
-      // respaldo, no el de todos los días.
-      void sacarTicket(null, ticket)
+      const saldo = await cobrarYSacarNota(e, metodo)
       setCobroDirecto(null)
       setError(null)
       setAviso(
@@ -472,11 +492,34 @@ export function Encargos() {
     }
   }
 
+  /**
+   * «Cobrar y entregar» de un jalón: el cliente paga y se lleva su encargo en el
+   * mismo acto. Cobra (efectivo o terminal), saca la nota y lo marca entregado,
+   * así pasa directo al historial sin el paso aparte de «Entregar». Es para el
+   * mostrador, donde pagar y recoger es un solo momento.
+   */
+  async function cobrarYEntregar(e: Encargo, metodo: 'efectivo' | 'tarjeta') {
+    setOcupado(e.id)
+    try {
+      const saldo = await cobrarYSacarNota(e, metodo)
+      // Recién cobrado queda 'pagado'; marcarlo entregado lo cierra al historial.
+      await marcarEncargoEntregado(sb, e.id)
+      setEntregarRapido(null)
+      setError(null)
+      setAviso(`Cobrado ${mxn(saldo)} y entregado a ${e.cliente}. Pasó al historial.`)
+      await cargar(false)
+    } catch (err) {
+      setError(mensajeDeError(err))
+    } finally {
+      setOcupado(null)
+    }
+  }
+
   function limpiar() {
     setCliente(''); setTelefono(''); setFecha(''); setHora(''); setNota('')
     setParaViaje(false); setConocido(null)
     setPiezas({}); setBusca(''); setNuevo(false); setEditando(null)
-    setEditandoEstado(null); setItemsEdicion([])
+    setEditandoEstado(null)
   }
 
   /**
@@ -488,7 +531,6 @@ export function Encargos() {
   function abrirEdicion(e: Encargo) {
     setEditando(e.id)
     setEditandoEstado(e.estado)
-    setItemsEdicion(e.items)
     setCliente(e.cliente)
     setTelefono(e.telefono ?? '')
     setFecha(e.fecha_entrega ?? '')
@@ -524,33 +566,12 @@ export function Encargos() {
   }
 
   async function apartar() {
-    // Un encargo PAGADO solo deja corregir los DATOS (nombre, hora, nota) sin
-    // tocar lo que lleva: la venta ya se registro. Lo que lleva no se recalcula
-    // ni se exige, porque el selector va bloqueado.
-    if (editando && editandoEstado === 'pagado') {
-      if (cliente.trim().length < 2) return
-      setGuardando(true)
-      try {
-        await editarDatosEncargo(sb, editando, {
-          cliente: cliente.trim(),
-          telefono: telefono.trim() || undefined,
-          fecha_entrega: fecha || undefined,
-          hora_entrega: hora.trim() || undefined,
-          nota: nota.trim() || undefined,
-        })
-        await marcarEncargoDeViaje(sb, editando, paraViaje)
-        setAviso(`Datos del encargo de ${cliente.trim()} actualizados.`)
-        limpiar()
-        await cargar(false)
-        setError(null)
-      } catch (e) {
-        setError(mensajeDeError(e))
-      } finally {
-        setGuardando(false)
-      }
-      return
-    }
-
+    // La casa (15/12) pidió poder editar TODO —también lo que lleva— aunque el
+    // encargo ya esté pagado. Un pagado cambia el encargo, no la venta ya
+    // cobrada: `fn_encargo_editar` acepta ahora 'pagado' y no toca el corte ni
+    // el inventario (si hay que ajustar el cobro, eso es «Modificar»). Por eso
+    // ya no hay un camino aparte de «solo datos»: pagado y apartado editan
+    // igual, con sus renglones.
     const items = Object.entries(piezas)
       .filter(([, n]) => n > 0)
       .map(([producto_id, cantidad]) => ({ producto_id, cantidad }))
@@ -714,16 +735,46 @@ export function Encargos() {
     }
   }
 
-  async function cancelar(e: Encargo) {
-    // Se aclara que NO se borra: queda en el Historial. Era justo la duda de
-    // la casa —«si cancelo, ¿se desaparece?»—. No: cancelar y «No vino» los dos
-    // conservan el encargo, solo lo sacan del día.
-    if (!window.confirm(`¿Cancelar el encargo de ${e.cliente}? Sus ${e.piezas} piezas vuelven a quedar libres. Queda guardado en el Historial.`)) return
+  /**
+   * «Eliminar» un encargo: lo saca del día y lo manda al Historial marcado
+   * «Eliminado por <cajero>» (el servidor guarda quién, de la sesión). Uno sin
+   * pagar no toca dinero: se elimina directo. Uno PAGADO devuelve —dinero fuera
+   * del corte, pan al inventario— y eso lo autoriza gerencia con su PIN, así que
+   * abre el modal; el resto lo hace `autorizarEliminar`.
+   */
+  async function eliminar(e: Encargo) {
+    if (e.estado === 'pagado') {
+      setEliminarPagado(e)
+      return
+    }
+    if (!window.confirm(`¿Eliminar el encargo de ${e.cliente}? Sus ${e.piezas} piezas vuelven a quedar libres. Queda en el Historial como «Eliminado por ${empleado?.nombre ?? 'caja'}».`)) return
     setOcupado(e.id)
     try {
-      await cancelarEncargo(sb, e.id)
-      setAviso(`Encargo de ${e.cliente} cancelado. Quedó en el Historial.`)
+      await eliminarEncargo(sb, e.id)
+      setAviso(`Encargo de ${e.cliente} eliminado. Quedó en el Historial.`)
       await cargar(false)
+    } catch (err) {
+      setError(mensajeDeError(err))
+    } finally {
+      setOcupado(null)
+    }
+  }
+
+  /**
+   * Eliminar un encargo PAGADO: la gerencia ya puso su PIN. Devuelve la venta
+   * (dinero fuera del corte, pan al inventario; solo del turno actual) y lo deja
+   * en el Historial como «Eliminado por <cajero>».
+   */
+  async function autorizarEliminar(_nombre: string, jefeId: string) {
+    const e = eliminarPagado
+    if (!e) return
+    setEliminarPagado(null)
+    setOcupado(e.id)
+    try {
+      await eliminarEncargo(sb, e.id, jefeId)
+      setAviso(`Encargo pagado de ${e.cliente} eliminado y devuelto. Quedó en el Historial.`)
+      await cargar(false)
+      setError(null)
     } catch (err) {
       setError(mensajeDeError(err))
     } finally {
@@ -887,13 +938,13 @@ export function Encargos() {
         {nuevo && (
           <section className="bg-white rounded-sa shadow-sa-sm p-5 space-y-4">
             <p className="font-display text-xl text-sa-green-ink">
-              {!editando ? 'Apartar un encargo' : esEdicionPagada ? 'Editar datos del encargo' : 'Editar el encargo'}
+              {!editando ? 'Apartar un encargo' : 'Editar el encargo'}
             </p>
             <p className="font-body text-sm text-sa-green-ink/60 -mt-2">
               {!editando
                 ? 'Se separa en almacén. No se descuenta del inventario hasta que se cobre.'
                 : esEdicionPagada
-                  ? 'Ya está pagado: aquí cambias el nombre, la hora de entrega, el teléfono o la nota. Para cambiar lo que lleva, usa el Historial de la caja (Modificar / Devolver).'
+                  ? 'Ya está pagado: puedes cambiar todo, incluso lo que lleva. Se corrige el encargo; la venta ya cobrada y el corte no se mueven.'
                   : 'Se corrige lo apartado: nombre, fecha, hora, piezas o nota. El folio se sigue asignando hasta que se cobre.'}
             </p>
 
@@ -958,21 +1009,20 @@ export function Encargos() {
               </span>
             </label>
 
-            {esEdicionPagada ? (
-              /* Ya pagado: lo que lleva se ve pero no se cambia aquí. Cambiarlo
-                 toca inventario y corte, así que va por el Historial de la caja. */
-              <div className="rounded-sa border border-sa-green-ink/10 bg-sa-cream-soft px-4 py-3 space-y-1">
-                <p className="font-mono text-[11px] uppercase tracking-wide text-sa-green-ink/55">
-                  Lo que lleva · ya pagado, no se cambia aquí
+            {esEdicionPagada && (
+              /* Ya pagado y la casa decidió poder cambiarlo igual: se avisa que
+                 el cambio corrige el ENCARGO, no la venta ya cobrada (el corte y
+                 el inventario se quedan con el pedido original). Para ajustar el
+                 cobro se usa «Modificar». */
+              <div className="rounded-sa border border-sa-green-deep/30 bg-sa-strawberry/10 px-4 py-3">
+                <p className="font-body text-sm text-sa-green-deep">
+                  Este encargo <b>ya está pagado</b>. Si cambias lo que lleva, se
+                  corrige el encargo pero la venta y el corte quedan con el pedido
+                  original. Para ajustar el cobro usa «Modificar».
                 </p>
-                {itemsEdicion.map((it) => (
-                  <p key={it.id} className="font-body text-sm text-sa-green-ink">
-                    {it.cantidad} · {it.producto}
-                  </p>
-                ))}
               </div>
-            ) : (
-              <>
+            )}
+            <>
             <input
               className="w-full px-3 py-2.5 border border-sa-green-ink/15 rounded-sa text-sm"
               placeholder="Buscar sabor…"
@@ -1059,7 +1109,6 @@ export function Encargos() {
               })}
             </div>
               </>
-            )}
 
             <input
               className="w-full px-3 py-2.5 border border-sa-green-ink/15 rounded-sa text-sm"
@@ -1070,11 +1119,9 @@ export function Encargos() {
 
             <div className="flex items-center justify-between gap-4">
               <p className="font-body text-sm text-sa-green-ink/70">
-                {esEdicionPagada
-                  ? 'Cambia nombre, hora o nota · ya pagado'
-                  : cuantas > 0
-                    ? `${cuantas} pieza${cuantas === 1 ? '' : 's'} · ${mxn(totalNuevo)}`
-                    : 'Todavía no ha puesto nada'}
+                {cuantas > 0
+                  ? `${cuantas} pieza${cuantas === 1 ? '' : 's'} · ${mxn(totalNuevo)}`
+                  : 'Todavía no ha puesto nada'}
               </p>
               <div className="flex items-center gap-2">
                 <button onClick={limpiar} className={`${btn} border border-sa-green-ink/15 text-sa-green-ink`}>
@@ -1082,7 +1129,7 @@ export function Encargos() {
                 </button>
                 <button
                   onClick={() => void apartar()}
-                  disabled={guardando || cliente.trim().length < 2 || (!esEdicionPagada && cuantas === 0)}
+                  disabled={guardando || cliente.trim().length < 2 || cuantas === 0}
                   className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-6 py-2.5 rounded-sa font-medium text-sm disabled:opacity-40 transition-colors"
                 >
                   {guardando
@@ -1342,6 +1389,18 @@ export function Encargos() {
                                   >
                                     Modificar
                                   </button>
+                                  {/* Eliminar un pagado DEVUELVE: el dinero sale
+                                      del corte y el pan vuelve al inventario. Lo
+                                      autoriza gerencia con su PIN (abre el modal)
+                                      y queda en el Historial «Eliminado por». */}
+                                  <button
+                                    onClick={() => void eliminar(e)}
+                                    disabled={ocupado === e.id}
+                                    className={`${btn} border border-sa-green-deep/30 text-sa-green-deep`}
+                                    title="Eliminar este encargo ya pagado: devuelve el dinero del corte y el pan al inventario (PIN de gerencia). Queda en el Historial como «Eliminado por»"
+                                  >
+                                    Eliminar
+                                  </button>
                                   <button
                                     onClick={() => void entregar(e)}
                                     disabled={ocupado === e.id}
@@ -1353,12 +1412,17 @@ export function Encargos() {
                                 </>
                               ) : (
                                 <>
+                                  {/* Eliminar (antes «Cancelar»): lo saca del día
+                                      y lo manda al Historial «Eliminado por
+                                      <cajero>». Sin pagar no toca dinero, así que
+                                      no pide PIN. */}
                                   <button
-                                    onClick={() => void cancelar(e)}
+                                    onClick={() => void eliminar(e)}
                                     disabled={ocupado === e.id}
                                     className={`${btn} border border-sa-green-ink/15 text-sa-green-ink/70`}
+                                    title="Elimina el encargo: lo manda al Historial como «Eliminado por» con tu nombre. Las piezas vuelven a quedar libres"
                                   >
-                                    Cancelar
+                                    Eliminar
                                   </button>
                                   {/* «No vino»: el cliente no se presentó. Lo
                                       saca del día pero NO lo borra —queda en el
@@ -1406,6 +1470,47 @@ export function Encargos() {
                                   >
                                     {ocupado === e.id ? '…' : 'Cobrar'}
                                   </button>
+                                  {/* «Cobrar y entregar»: el cliente paga y se
+                                      lleva su encargo en el mismo acto. Al tocar,
+                                      se despliegan Efectivo / Terminal; al elegir,
+                                      cobra, saca la nota y lo manda al historial.
+                                      Un toque menos que Cobrar + Entregar. */}
+                                  {entregarRapido !== e.id ? (
+                                    <button
+                                      onClick={() => { setEntregarRapido(e.id); setCobroDirecto(null) }}
+                                      disabled={ocupado === e.id}
+                                      className={`${btn} border border-sa-green text-sa-green`}
+                                      title="El cliente paga y se lleva su encargo ahora: cobra, saca la nota y lo pasa al historial en un paso"
+                                    >
+                                      Cobrar y entregar
+                                    </button>
+                                  ) : (
+                                    <>
+                                      <button
+                                        onClick={() => void cobrarYEntregar(e, 'efectivo')}
+                                        disabled={ocupado === e.id}
+                                        className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-5 py-2.5 rounded-full font-mono text-sm uppercase tracking-wide disabled:opacity-40 transition-colors"
+                                        title="Cobra en efectivo, saca la nota y lo entrega (pasa al historial)"
+                                      >
+                                        {ocupado === e.id ? '…' : 'Entregar · efectivo'}
+                                      </button>
+                                      <button
+                                        onClick={() => void cobrarYEntregar(e, 'tarjeta')}
+                                        disabled={ocupado === e.id}
+                                        className="bg-sa-green-ink hover:bg-sa-green-ink/85 text-sa-cream px-5 py-2.5 rounded-full font-mono text-sm uppercase tracking-wide disabled:opacity-40 transition-colors"
+                                        title="Cobra con la terminal, saca la nota y lo entrega (pasa al historial)"
+                                      >
+                                        Entregar · terminal
+                                      </button>
+                                      <button
+                                        onClick={() => setEntregarRapido(null)}
+                                        disabled={ocupado === e.id}
+                                        className={`${btn} border border-sa-green-ink/15 text-sa-green-ink/60`}
+                                      >
+                                        No
+                                      </button>
+                                    </>
+                                  )}
                                 </>
                               )}
                               {/* Respaldo: si el encargo no se pudo pasar al
@@ -1459,6 +1564,15 @@ export function Encargos() {
         accion={`modificar el encargo de ${modificando?.cliente ?? ''}`}
         onClose={() => setModificando(null)}
         onAutorizado={(nombre, jefeId) => void autorizarModificacion(nombre, jefeId)}
+      />
+
+      {/* PIN de gerencia para ELIMINAR un encargo ya pagado: devuelve el dinero
+          del corte y el pan al inventario, así que lo autoriza gerencia. */}
+      <ModalAutorizacion
+        open={eliminarPagado !== null}
+        accion={`eliminar y devolver el encargo pagado de ${eliminarPagado?.cliente ?? ''}`}
+        onClose={() => setEliminarPagado(null)}
+        onAutorizado={(nombre, jefeId) => void autorizarEliminar(nombre, jefeId)}
       />
 
       {/* Cobrando el anticipo en la pinpad: el importe ya está en la terminal.

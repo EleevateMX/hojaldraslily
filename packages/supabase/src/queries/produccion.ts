@@ -474,6 +474,8 @@ export interface Encargo {
    */
   empacado_at: string | null
   empacado_por: string | null
+  /** Quién eliminó el encargo (el cajero). Solo en los cancelados por «Eliminar». */
+  eliminado_por: string | null
   items: ItemDeEncargo[]
   /** Lo que se le cotizó al cliente: suma de los precios congelados. */
   total: number
@@ -495,6 +497,7 @@ interface FilaEncargo {
   created_at: string
   empacado_at: string | null
   empacado_por: string | null
+  eliminado_por: string | null
   encargo_items: {
     id: string
     producto_id: string
@@ -517,7 +520,7 @@ export async function listarEncargos(
     .from('encargos')
     .select(
       'id, folio, cliente, telefono, fecha_entrega, hora_entrega, estado, anticipo, para_viaje,' +
-        ' nota, creado_por, created_at, empacado_at, empacado_por,' +
+        ' nota, creado_por, created_at, empacado_at, empacado_por, eliminado_por,' +
         ' encargo_items(id, producto_id, cantidad, precio_unitario,' +
         ' productos(nombre, imagen_url))',
     )
@@ -571,6 +574,7 @@ function armarEncargos(data: unknown): Encargo[] {
       created_at: e.created_at,
       empacado_at: e.empacado_at,
       empacado_por: e.empacado_por,
+      eliminado_por: e.eliminado_por,
       items,
       total: items.reduce((s, i) => s + i.cantidad * i.precio_unitario, 0),
       piezas: items.reduce((s, i) => s + i.cantidad, 0),
@@ -1176,6 +1180,35 @@ export async function cancelarEncargo(
 }
 
 /**
+ * Elimina un encargo y lo manda al Historial con «Eliminado por <cajero>».
+ *
+ * Es como cancelar, pero guardando QUIÉN (el servidor lo toma de la sesión, no
+ * de la pantalla). Un encargo PAGADO también se puede eliminar: eso DEVUELVE
+ * —el dinero sale del corte y el pan vuelve al inventario—, así que exige el
+ * PIN de gerencia (`autorizadoPor`) y solo del turno actual. Un no-pagado no
+ * toca dinero y no pide PIN.
+ */
+export async function eliminarEncargo(
+  sb: ClienteLily,
+  encargoId: string,
+  autorizadoPor?: string | null,
+  motivo?: string,
+): Promise<void> {
+  // `fn_encargo_eliminar` es nueva y aún no está en los tipos generados; se
+  // llama INLINE sobre `sb.rpc` para no perder el `this` de supabase-js (ver
+  // marcarEncargoNoVino).
+  const { error } = await (sb.rpc as unknown as (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ error: unknown }>)('fn_encargo_eliminar', {
+    p_encargo_id: encargoId,
+    p_autorizado_por: autorizadoPor ?? undefined,
+    p_motivo: motivo ?? undefined,
+  })
+  if (error) throw error
+}
+
+/**
  * Marca un encargo como «No vino»: el cliente no se presentó a recogerlo.
  *
  * Es distinto de cancelar: la casa quería poder cerrar un no-show del día SIN
@@ -1628,7 +1661,7 @@ export async function historialDeEncargos(
     .from('encargos')
     .select(
       'id, folio, cliente, telefono, fecha_entrega, hora_entrega, estado, anticipo, para_viaje,' +
-        ' nota, creado_por, created_at, empacado_at, empacado_por,' +
+        ' nota, creado_por, created_at, empacado_at, empacado_por, eliminado_por,' +
         ' encargo_items(id, producto_id, cantidad, precio_unitario,' +
         ' productos(nombre, imagen_url))',
     )
