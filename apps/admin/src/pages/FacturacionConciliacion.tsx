@@ -51,7 +51,13 @@ export default function FacturacionConciliacion({
   /** Para el arnés: inyecta los folios sin tocar Supabase. */
   fuente?: (desde: string, hasta: string) => Promise<FolioConciliacion[]>
 }) {
-  const traer = fuente ?? ((d: string, h: string) => conciliacionPeriodo(sb, d, h))
+  // `useMemo` a propósito: sin esto `traer` se recreaba en cada render, y como
+  // `cargar` depende de él, el `useEffect([cargar])` se disparaba sin parar
+  // —relectura tras relectura— y la pantalla PARPADEABA.
+  const traer = useMemo(
+    () => fuente ?? ((d: string, h: string) => conciliacionPeriodo(sb, d, h)),
+    [fuente],
+  )
 
   const [desde, setDesde] = useState(inicioDeMes)
   const [hasta, setHasta] = useState(hoyMerida)
