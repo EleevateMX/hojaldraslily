@@ -1,69 +1,23 @@
 /**
- * La mesa de producción, con una mañana ocupada.
+ * La mesa de producción rediseñada (15/12/26), con una mañana ocupada.
  *
  *     cd apps/produccion && pnpm dev
  *     →   http://localhost:5173/mirar/produccion.html
  *
  * Desde este contenedor el navegador no alcanza Supabase, y los defectos de
- * esta pantalla no se ven leyendo el código: la foto que nunca se pintó, el
- * «3 moldes de 48 · 3 moldes», la franja urgente en un lila que se ve gris.
- * Todos salieron de abrirla y mirarla.
+ * esta pantalla no se ven leyendo el código: se ven abriéndola y tocándola.
  *
- * Por eso aquí hay una mesa de media mañana y no una lista limpia: una orden
- * que se quedó de ayer, la de hoy a medio armar, una de mañana sin empezar,
- * renglones con masas apuntadas y sin apuntar, moldes de 48 y de 24 en la
- * misma orden, y un renglón de **piezas** —las roscas— que no sale de ningún
- * molde.
+ * Por eso aquí hay una mesa de media mañana: una orden que se pasó de su hora,
+ * la de las 12 a medio armar, moldes de 48 y de 24 del mismo sabor (separados,
+ * como pidió la casa), un renglón de **piezas** —las roscas— que no sale de
+ * molde, uno ya terminado (que baja al cajón de «Terminados»), y una orden de
+ * mañana que todavía no debe aparecer.
  */
 import { createRoot } from 'react-dom/client'
 import { useState } from 'react'
-import { Mesa, Pantalla, Hecho, type PanDelCatalogo } from '../src/vista'
-import {
-  llaveDeSabor,
-  NOTA_DE_LA_MESA,
-  type ItemDeProduccion,
-  type OrdenDeProduccion,
-  type Encargo,
-  type Molde,
-} from '@lily/supabase'
+import { Mesa, Pantalla, Hecho } from '../src/vista'
+import type { ItemDeProduccion, OrdenDeProduccion } from '@lily/supabase'
 import '../src/index.css'
-
-/** Un encargo de hoy, con lo justo para sumarlo por hora. */
-let ne = 0
-const enc = (hora: string | null, items: [string, number][], p: Partial<Encargo> = {}): Encargo => ({
-  id: 'e' + ++ne,
-  folio: 100 + ne,
-  cliente: 'Cliente ' + ne,
-  telefono: null,
-  fecha_entrega: '2026-10-20',
-  hora_entrega: hora,
-  estado: 'apartado',
-  anticipo: 0,
-  para_viaje: false,
-  nota: null,
-  creado_por: null,
-  created_at: '',
-  empacado_at: null,
-  empacado_por: null,
-  items: items.map(([producto, cantidad], i) => ({
-    id: `i${ne}-${i}`, producto_id: producto, producto, cantidad, precio_unitario: 0, imagen_url: null,
-  })),
-  total: 0,
-  piezas: items.reduce((s, [, n]) => s + n, 0),
-  ...p,
-})
-
-const encargos: Encargo[] = [
-  enc('11:30', [['Jamón y Queso · Chica · 24 cuadros', 6], ['Fiesta · Mini · 12 cuadros', 2]]),
-  enc('12:00', [['Jamón y Queso · Chica · 24 cuadros', 4], ['Fiesta · Mini · 12 cuadros', 3]]),
-  enc('14:00', [['Pasta de Guayaba · Grande · 48 cuadros', 2], ['Rosca de Queso Philadelphia', 10]]),
-  enc('6 pm', [['Hawaiana · Chica · 24 cuadros', 3]]),
-  enc(null, [['Trenza Suiza', 2]]),
-  // Ya empacado: no le toca a esta mesa, no se suma.
-  enc('12:00', [['Fiesta · Grande · 48 cuadros', 9]], { empacado_at: '2026-10-20T09:00:00' }),
-  // De mañana: tampoco.
-  enc('10:00', [['Fiesta · Grande · 48 cuadros', 9]], { fecha_entrega: '2026-10-21' }),
-]
 
 let n = 0
 const it = (sabor: string, p: Partial<ItemDeProduccion> = {}): ItemDeProduccion => ({
@@ -81,18 +35,12 @@ const it = (sabor: string, p: Partial<ItemDeProduccion> = {}): ItemDeProduccion 
   ...p,
 })
 
-const orden = (
-  folio: number,
-  fecha: string,
-  items: ItemDeProduccion[],
-  nota?: string,
-  hora?: string,
-): OrdenDeProduccion => ({
+const orden = (folio: number, fecha: string, items: ItemDeProduccion[], hora?: string): OrdenDeProduccion => ({
   id: 'o' + folio,
   folio,
   fecha,
   estado: 'en_proceso',
-  nota: nota ?? null,
+  nota: null,
   hora_objetivo: hora ?? null,
   creada_por: 'Gerencia',
   created_at: '',
@@ -103,90 +51,41 @@ const orden = (
 const hoy = new Date('2026-10-20T10:30:00')
 
 const inicio: OrdenDeProduccion[] = [
-  // Gerencia pidió Jamón y Queso para las 12: tiene que subir arriba.
+  // Se pasó de las 10: sube arriba, en carmín.
+  orden(814, '2026-10-20', [it('Fiesta', { moldes: 5, armados: 1, enHorno: 1 })], '10:00'),
+  // Para las 12: Jamón y Queso en 48 y en 24 (dos tarjetas separadas) + roscas por pieza.
   orden(815, '2026-10-20', [
-    it('Jamón y Queso', { moldes: 6, armados: 2, enHorno: 1, horneados: 1 }),
+    it('Jamón y Queso', { moldes: 7, armados: 2, enHorno: 1, horneados: 1 }),
+    it('Jamón y Queso', { moldes: 3, armados: 0, molde: 24 }),
     it('Rosca de Queso Philadelphia', { moldes: 20, unidad: 'pieza', molde: null, armados: 8, enHorno: 8 }),
-  ], 'Para el encargo de las 2', '12:00'),
-  // Lo que la mesa hizo por su cuenta hoy.
-  orden(816, '2026-10-20', [it('Fiesta', { moldes: 3, armados: 3, horneados: 2 })], NOTA_DE_LA_MESA),
+  ], '12:00'),
+  // Sin hora.
+  orden(816, '2026-10-20', [it('Pasta de Guayaba', { moldes: 2, armados: 0 })]),
+  // Ya terminado de armar: no va en la lista, baja al cajón de «Terminados».
+  orden(817, '2026-10-20', [it('Hawaiana', { moldes: 3, armados: 3, horneados: 2, molde: 24 })]),
+  // De mañana: todavía no debe aparecer.
+  orden(818, '2026-10-21', [it('Fiesta', { moldes: 9, armados: 0 })], '10:00'),
 ]
 
-const catalogo: PanDelCatalogo[] = [
-  ['Cóctel', 'Menú del día'], ['Daysi, Jamón y Jalapeño', 'Menú del día'], ['Fiesta', 'Menú del día'],
-  ['Hawaiana', 'Menú del día'], ['Jamón y Queso', 'Menú del día'], ['Pasta de Guayaba', 'Menú del día'],
-  ['Lomo', 'Por encargo'], ['Nutella', 'Por encargo'], ['Queso de Bola', 'Por encargo'],
-].map(([sabor, categoria]) => ({ sabor, categoria, imagen_url: null }))
-
-/**
- * La mesa con los botones vivos: hace en memoria lo mismo que
- * `fn_mesa_hice_molde` y `fn_mesa_quitar_molde` hacen en la base, para poder
- * tocarla y ver cómo cambia.
- */
+/** La mesa con los botones vivos: armarMoldes en memoria (set del total). */
 function MesaDePrueba() {
   const [ordenes, setOrdenes] = useState(inicio)
-  // Una sola cuenta de masas para todos los panes.
   const [masas, setMasas] = useState<number | null>(5)
   const [hecho, setHecho] = useState<string | null>(null)
 
-  const cambiarMasas = (f: (n: number) => number) => setMasas((m) => (m === null ? m : Math.max(0, f(m))))
-
-  function hice(sabor: string, molde: Molde) {
-    const k = llaveDeSabor(sabor)
-    setOrdenes((os) => {
-      const copia = structuredClone(os)
-      const pedido = copia
-        .filter((o) => o.nota !== NOTA_DE_LA_MESA)
-        .flatMap((o) => o.items)
-        .find((i) => llaveDeSabor(i.sabor) === k && i.unidad === 'molde' && i.moldes > i.armados)
-      if (pedido) pedido.armados += 1
-      else {
-        let mesa = copia.find((o) => o.nota === NOTA_DE_LA_MESA)
-        if (!mesa) copia.push((mesa = orden(900, '2026-10-20', [], NOTA_DE_LA_MESA)))
-        const i = mesa.items.find((x) => llaveDeSabor(x.sabor) === k && x.molde === molde)
-        if (i) {
-          i.moldes += 1
-          i.armados += 1
-        } else mesa.items.push(it(sabor, { moldes: 1, armados: 1, molde }))
-      }
-      return copia
-    })
-    cambiarMasas((n) => n - 1)
-    setHecho(`${sabor}: +1 molde de ${molde}`)
-  }
-
-  function quitar(sabor: string) {
-    const k = llaveDeSabor(sabor)
-    setOrdenes((os) => {
-      const copia = structuredClone(os)
-      for (const o of [...copia].reverse()) {
-        const i = o.items.find((x) => llaveDeSabor(x.sabor) === k && x.armados > x.enHorno + x.horneados)
-        if (i) {
-          i.armados -= 1
-          if (o.nota === NOTA_DE_LA_MESA) i.moldes -= 1
-          break
-        }
-      }
-      return copia
-    })
-    cambiarMasas((n) => n + 1)
-    setHecho(`${sabor}: se quitó 1 molde`)
+  function marcar(item: ItemDeProduccion, total: number) {
+    setOrdenes((os) =>
+      os.map((o) => ({
+        ...o,
+        items: o.items.map((i) => (i.id === item.id ? { ...i, armados: total } : i)),
+      })),
+    )
+    setHecho(`${item.sabor}: van ${total} de ${item.moldes}`)
   }
 
   return (
-    <Pantalla empleado={{ nombre: 'Producción' }} ordenes={ordenes} masas={masas} ahora={hoy} error={null} onSalir={() => {}}>
-      <Mesa
-        catalogo={catalogo}
-        ordenes={ordenes}
-        masas={masas}
-        encargos={encargos}
-        ahora={hoy}
-        ocupado={null}
-        onMasas={setMasas}
-        onHice={hice}
-        onQuitar={quitar}
-        onMarcarPieza={() => {}}
-      />
+    <Pantalla empleado={{ nombre: 'Producción' }} ahora={hoy} error={null} onSalir={() => {}}>
+      <Mesa ordenes={ordenes} masas={masas} ahora={hoy} ocupado={null} onMasas={setMasas} onMarcar={marcar} />
       {hecho && <Hecho texto={hecho} />}
     </Pantalla>
   )

@@ -1,14 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   listarOrdenesDeProduccion,
-  listarEncargos,
-  listarExistenciasPorMolde,
   listarMasasMesa,
   apuntarMasasMesa,
-  hiceUnMolde,
-  quitarUnMolde,
-  suscribirProduccion,
   armarMoldes,
+  suscribirProduccion,
   entrarConPin,
   empleadoDeLaSesion,
   salirDeSesion,
@@ -16,28 +12,26 @@ import {
   type OrdenDeProduccion,
   type ItemDeProduccion,
   type EmpleadoSesion,
-  type Encargo,
-  type Molde,
   llaveDeSabor,
   MASA,
 } from '@lily/supabase'
 import { CandadoDeEstacion } from '@lily/ui'
 import { mensajeDeError, crearPaciencia } from '@lily/utils'
-import { Mesa, Pantalla, Hecho, type PanDelCatalogo } from './vista'
+import { Mesa, Pantalla, Hecho } from './vista'
 import { sb } from './lib/sb'
 
 /**
  * La pantalla de producción: la **P** del camino C → P → H → E.
  *
- * Va colgada donde trabajan los panaderos. Desde el 14/12/26 muestra SIEMPRE
- * todos los panes del menú (no solo lo que gerencia mandó): la mesa apunta
- * cuántas masas tiene (una cuenta para todos los panes: la masa es la misma)
- * y, con «+ Hice 1 molde», lo que va haciendo. Cada molde, del pan que sea,
- * gasta una masa. Lo armado pasa a la pantalla del Horno,
- * que es quien los mete, los vigila y los saca.
+ * Va colgada donde trabajan los panaderos. Es **por lo que se manda a hacer**:
+ * en blanco cuando no hay nada, y cada pan aparece al mandarlo y desaparece al
+ * terminarlo. Arriba, UNA cuenta de masas para todos los panes, que se teclea y
+ * suma a mano (48 = 1 masa, 24 = ½; ya no se descuenta sola). Lo que la mesa
+ * marca pasa a la pantalla del Horno, que es quien los mete, los vigila y los
+ * saca.
  *
- * Aquí **no** entra nada al inventario: un molde armado es masa, no es pan.
- * El inventario sube cuando el pan SALE del horno.
+ * Aquí **no** entra nada al inventario: un molde armado es masa, no es pan. El
+ * inventario sube cuando el pan SALE del horno.
  *
  * Entra con PIN y no suelta la sesión sola: marcar producción escribe en la
  * base, y eso lo hace personal identificado, no una pantalla anónima.
@@ -50,12 +44,8 @@ export default function App() {
   const [empleado, setEmpleado] = useState<EmpleadoSesion | null>(null)
   const [revisando, setRevisando] = useState(true)
   const [ordenes, setOrdenes] = useState<OrdenDeProduccion[]>([])
-  const [catalogo, setCatalogo] = useState<PanDelCatalogo[]>([])
   // La cuenta única de masas de la mesa (null = nadie la ha apuntado).
   const [masas, setMasas] = useState<number | null>(null)
-  // Los encargos de hoy, para decir «¿qué hay que tener antes de las 12?».
-  // Se tragan su propio error: la mesa tiene que poder marcar aunque falle.
-  const [encargos, setEncargos] = useState<Encargo[]>([])
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState<string | null>(null)
@@ -89,17 +79,13 @@ export default function App() {
     if (conSpinner) setCargando(true)
     try {
       // Con las terminadas: lo que la mesa hizo hoy y ya salió del horno
-      // sigue contando en «hoy llevas».
-      const [o, m, e, c] = await Promise.all([
+      // sigue contando en el cajón de «terminados».
+      const [o, m] = await Promise.all([
         listarOrdenesDeProduccion(sb, true),
         listarMasasMesa(sb),
-        listarEncargos(sb).catch(() => [] as Encargo[]),
-        listarExistenciasPorMolde(sb).catch(() => null),
       ])
       setOrdenes(o)
       setMasas(m.get(llaveDeSabor(MASA)) ?? null)
-      setEncargos(e)
-      if (c) setCatalogo(c.map((x) => ({ sabor: x.sabor, imagen_url: x.imagen_url, categoria: x.categoria })))
       setError(null)
       paciencia.current.bien()
     } catch (err) {
@@ -139,9 +125,6 @@ export default function App() {
     }
   }
 
-  const masasTexto = (n: number | null) =>
-    n === null ? 'sin cuenta de masas' : n === 1 ? 'queda 1 masa' : `quedan ${n} masas`
-
   if (revisando) {
     return (
       <div className="min-h-screen grid place-items-center bg-sa-cream-paper">
@@ -165,22 +148,13 @@ export default function App() {
     )
 
   return (
-    <Pantalla
-      empleado={empleado}
-      ordenes={ordenes}
-      masas={masas}
-      ahora={ahora}
-      error={error}
-      onSalir={() => void salirDeSesion(sb).then(() => setEmpleado(null))}
-    >
+    <Pantalla empleado={empleado} ahora={ahora} error={error} onSalir={() => void salirDeSesion(sb).then(() => setEmpleado(null))}>
       {cargando ? (
         <p className="font-mono text-sm uppercase tracking-wide text-sa-green-ink/45 text-center py-16">Cargando…</p>
       ) : (
         <Mesa
-          catalogo={catalogo}
           ordenes={ordenes}
           masas={masas}
-          encargos={encargos}
           ahora={ahora}
           ocupado={ocupado}
           onMasas={(n: number | null) =>
@@ -189,22 +163,10 @@ export default function App() {
               return q === null ? 'Se borró la cuenta de masas' : `Guardado: ${q === 1 ? 'hay 1 masa' : `hay ${q} masas`} para todos los panes`
             })
           }
-          onHice={(sabor: string, molde: Molde) =>
-            void hacer(sabor, async () => {
-              const r = await hiceUnMolde(sb, sabor, molde)
-              return `${sabor}: +1 molde de ${molde} · ${masasTexto(r.masas)}. Ya lo ven el horno, gerencia y empaque.`
-            })
-          }
-          onQuitar={(sabor: string) =>
-            void hacer(sabor, async () => {
-              const r = await quitarUnMolde(sb, sabor)
-              return `${sabor}: se quitó 1 molde · ${masasTexto(r.masas)}`
-            })
-          }
-          onMarcarPieza={(item: ItemDeProduccion, n: number) =>
+          onMarcar={(item: ItemDeProduccion, total: number) =>
             void hacer(item.id, async () => {
-              await armarMoldes(sb, item.id, n)
-              return `${item.sabor}: van ${n} de ${item.moldes} piezas`
+              const r = await armarMoldes(sb, item.id, total)
+              return `${item.sabor}: van ${r.armados} de ${r.pedidos}. Ya lo ven el horno, gerencia y empaque.`
             })
           }
         />
