@@ -64,6 +64,7 @@ const ESTADO_CHIP: Record<Encargo['estado'], { tone: 'si' | 'no' | 'neutral'; tx
   pagado: { tone: 'si', txt: 'Pagado' },
   entregado: { tone: 'si', txt: 'Entregado' },
   cancelado: { tone: 'no', txt: 'Cancelado' },
+  no_vino: { tone: 'no', txt: 'No vino' },
 }
 
 export default function Clientes({

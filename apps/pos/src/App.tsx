@@ -14,7 +14,7 @@ import { cargarDatosDelTicket } from './lib/ticket'
 import { useVentasSinInternet, vigilarVentasSinInternet } from './store/sinInternet'
 import { recuperarCajero } from './lib/sesion'
 import { recuperarTicketEnCurso, guardarTicketEnCurso } from './lib/ticketEnCurso'
-import { vigilarSesion } from '@lily/supabase'
+import { vigilarSesion, escucharRecargas } from '@lily/supabase'
 import { sb } from './lib/sb'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -72,7 +72,26 @@ export default function App() {
       // en localStorage— pero sí corta la vuelta a medias, y la vuelta es lo
       // que convierte un cajon lleno de efectivo en ventas de verdad.
       useVentasSinInternet.getState().pendientes.length === 0
-    return registrarPwa({ activarCuando: esSeguro })
+
+    // El botón «Caja» de Admin → Actualizar pantallas. Con la MISMA regla:
+    // la señal se queda pendiente y se aplica en cuanto no haya ticket a
+    // medias ni cobro en la terminal, igual que el kiosko.
+    let pendiente = false
+    const intentar = () => {
+      if (pendiente && esSeguro()) window.location.reload()
+    }
+    const colgar = escucharRecargas(sb, 'caja', () => {
+      pendiente = true
+      intentar()
+    })
+    const vigia = setInterval(intentar, 5_000)
+
+    const soltarPwa = registrarPwa({ activarCuando: esSeguro })
+    return () => {
+      colgar()
+      clearInterval(vigia)
+      soltarPwa()
+    }
   }, [])
 
   // Saber si hay internet, y mandar lo cobrado a oscuras en cuanto vuelva.

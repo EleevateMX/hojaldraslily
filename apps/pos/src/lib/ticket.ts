@@ -48,7 +48,11 @@ export async function cargarDatosDelTicket(): Promise<void> {
  * navegador igual. Quedarse sin ticket por un error de red del lado de la
  * impresión sería castigar al cliente por algo que ya se cobró bien.
  */
-export async function sacarTicket(ordenId: string | null, ticket: TicketData): Promise<void> {
+export async function sacarTicket(
+  ordenId: string | null,
+  ticket: TicketData,
+  copias = 1,
+): Promise<void> {
   if (ordenId) {
     try {
       const trabajo = await encolarTicketCaja(sb, ordenId, ticket)
@@ -59,11 +63,13 @@ export async function sacarTicket(ordenId: string | null, ticket: TicketData): P
       // Da igual por qué falló: el cliente tiene que llevarse su papel.
     }
   }
-  // Dos copias: la original para el cliente y una copia (la casa lo pidió,
-  // 27/10/26). Cada una va en su propia página; con el autocorte "por página"
-  // del driver de la térmica, salen cortadas por separado. Por el agente
-  // ESC/POS esto será cosa del agente; por ahora la caja imprime por navegador.
-  imprimirTicket(ticket, negocioCargado, 2)
+  // UNA sola nota. La casa (15/12/26) pidió que la nota salga una vez y no
+  // doblada: el navegador manda las dos páginas pegadas a la térmica y, sin
+  // autocorte "por página" fiable, salen como una tira duplicada y mal cortada
+  // (se vio en un encargo cobrado con «Cobrar y entregar»). La copia de
+  // cortesía, cuando se quiera, es «Reimprimir» (historial de tickets); y por
+  // la térmica con agente, la COPIA marcada que saca el propio agente.
+  imprimirTicket(ticket, negocioCargado, copias)
 }
 
 /**
@@ -112,17 +118,16 @@ function etiquetaMetodoTicket(m: string | null, esRappi: boolean): string {
 }
 
 /**
- * Qué hacer con el voucher de la terminal, según lo que puso Admin.
+ * Qué hacer con el voucher de la terminal.
  *
- *   - `'siempre'`   — sale un voucher chico aparte al cobrar con tarjeta.
- *   - `'preguntar'` — la caja pregunta antes de imprimirlo (por omisión).
- *   - `'nota'`      — no sale aparte; va embebido en la nota (como antes).
- *
- * Vive en `parametros.ticket` y se carga con `cargarDatosDelTicket`. Lo lee la
- * caja para decidir si embeber el voucher en la nota o sacarlo aparte.
+ * La casa lo fijó (15/12): el voucher va SIEMPRE pegado en la nota, sin
+ * preguntar ni sacarlo aparte. La caja ya no llama a esto —embebe el voucher
+ * directo— y `imprimirVoucherBanorte` (el voucher suelto por la cola) quedó
+ * dormido por si algún día se quiere volver a sacarlo aparte. El modo por
+ * omisión es `'nota'` para que, si algo lo llegara a leer, no mienta.
  */
 export function modoVoucher(): 'siempre' | 'preguntar' | 'nota' {
-  return negocioCargado.voucherImpresion ?? 'preguntar'
+  return negocioCargado.voucherImpresion ?? 'nota'
 }
 
 /**

@@ -11,8 +11,9 @@ import {
   folioDeOrden,
 } from '@lily/supabase'
 import { obtenerTerminal, type VoucherTerminal } from '@lily/payments'
+import { Nota } from '../components/pos/IconosUI'
 import { type TicketData } from '@lily/ui'
-import { sacarTicket, imprimirComprobanteRechazo, imprimirVoucherBanorte, modoVoucher } from '../lib/ticket'
+import { sacarTicket, imprimirComprobanteRechazo } from '../lib/ticket'
 import { mxn, mensajeDeError } from '@lily/utils'
 import type { MetodoPago } from '@lily/types'
 import { useConexion, esErrorDeRed, revisarAhora } from '../lib/conexion'
@@ -125,7 +126,7 @@ export function Cobro() {
     empleado, almacen, corte,
     items, encargo, modificacion,
     subtotal, descuentoTotal, neto, aCobrar, limpiarOrden,
-    canal, precioDe,
+    canal, precioDe, nombreCliente,
   } = usePosStore()
 
   const [metodo, setMetodo] = useState<MetodoPago>('efectivo')
@@ -160,13 +161,6 @@ export function Cobro() {
    * respaldo de que el cobro no pasó, no que la tienda se quedó con su dinero.
    */
   const [rechazo, setRechazo] = useState<{ monto: number; motivo: string } | null>(null)
-  /**
-   * Cuando Admin puso «preguntar»: la venta ya quedó cobrada e impresa, y falta
-   * decidir si se imprime el voucher chico de la terminal. Se guarda aquí para
-   * enseñar el aviso; al contestar se limpia el ticket y se vuelve a la caja.
-   */
-  const [voucherPendiente, setVoucherPendiente] =
-    useState<{ ordenId: string | null; voucher: VoucherTerminal; folio: number | string; monto: number } | null>(null)
   /**
    * La orden que ya nació para este ticket. Si la tarjeta se rechaza y el
    * cajero vuelve a intentar, se cobra ESTA orden en vez de crear otra: una
@@ -217,10 +211,10 @@ export function Cobro() {
   /** El ticket del papel, con el folio que corresponda y, si la terminal cobró, su voucher. */
   function armarDatosDelTicket(folio: number | string, voucher: VoucherTerminal | null = null): TicketData {
     return {
-      // El voucher solo se embebe en la nota cuando Admin lo puso en «dentro de
-      // la nota». En «siempre» o «preguntar» sale chico aparte, así que aquí no
-      // va: imprimirlo en los dos lados lo sacaría dos veces.
-      tarjeta: voucher && modoVoucher() === 'nota' ? voucher : undefined,
+      // El voucher (comprobante de la terminal) va SIEMPRE pegado en la nota:
+      // lo pidió la casa (15/12). Antes era configurable —aparte o
+      // preguntando—; se fijó a «pegado» y se quitó la pregunta.
+      tarjeta: voucher ?? undefined,
       folio,
       fecha: new Date(),
       cajero: empleado?.nombre,
@@ -250,7 +244,7 @@ export function Cobro() {
         ? encargo.folio != null
           ? `${encargo.cliente} (encargo #${encargo.folio})`
           : encargo.cliente
-        : undefined,
+        : (nombreCliente.trim() || undefined),
       metodoPago: mixto
         ? `Efectivo ${mxn(efectivoMixto)} + Terminal 1 ${mxn(tarjetaMixto)}`
         : etiquetaEnTicket(metodo),
@@ -387,6 +381,7 @@ export function Cobro() {
               canal,
               corte_id: corte!.id,
               cliente_id: null,
+              nombre_cliente: nombreCliente.trim() || null,
               empleado_id: empleado?.id ?? null,
               descuento: descuentoTotal(),
             },
@@ -425,6 +420,7 @@ export function Cobro() {
           modificacion.autorizadoPor,
           canal,
           descuentoTotal(),
+          modificacion.encargoId,
         )
         const folioModif = (await folioDeOrden(sb, r.orden_id)) ?? r.folio
         await sacarTicket(r.orden_id, armarDatosDelTicket(folioModif))
@@ -493,6 +489,7 @@ export function Cobro() {
                 canal,
                 corte_id: corte!.id,
                 cliente_id: null,
+                nombre_cliente: nombreCliente.trim() || null,
                 empleado_id: empleado?.id ?? null,
                 descuento: descuentoTotal(),
               },
@@ -593,6 +590,7 @@ export function Cobro() {
               canal,
               corte_id: corte!.id,
               cliente_id: null,
+              nombre_cliente: nombreCliente.trim() || null,
               empleado_id: empleado?.id ?? null,
               descuento: descuentoTotal(),
             },
@@ -632,21 +630,9 @@ export function Cobro() {
         const f = await folioDeOrden(sb, ordenId)
         if (f != null) folio = f
       }
+      // El voucher de la terminal ya va embebido en la nota (pegado), así que
+      // no sale aparte ni se pregunta: la casa lo fijó así (15/12).
       await sacarTicket(ordenId, armarDatosDelTicket(folio, voucher))
-
-      // El voucher de la terminal: según lo que puso Admin, sale chico aparte
-      // («siempre»), se pregunta («preguntar») o ya fue dentro de la nota
-      // («nota»). Solo hay voucher si la pinpad cobró de verdad.
-      if (voucher && conTarjeta > 0 && modoVoucher() !== 'nota') {
-        if (modoVoucher() === 'siempre') {
-          void imprimirVoucherBanorte(ordenId, voucher, { folio, monto: conTarjeta })
-        } else {
-          // Preguntar: la venta YA está cobrada e impresa; solo falta decidir
-          // el voucher. El cajón se limpia y se sale desde el aviso.
-          setVoucherPendiente({ ordenId, voucher, folio, monto: conTarjeta })
-          return
-        }
-      }
 
       limpiarOrden()
       navigate('/', { replace: true })
@@ -719,44 +705,6 @@ export function Cobro() {
               className="flex-1 bg-transparent border-2 border-sa-cream/40 text-sa-cream py-5 rounded-sa-lg font-display text-xl active:scale-[0.98] transition-all"
             >
               No, rebotó el pago
-            </button>
-          </div>
-        </div>
-      )}
-      {/* Preguntar por el voucher: la venta ya quedó cobrada e impresa. Es una
-          decisión de rollo, no del cobro, así que el fondo es carmín suave y los
-          dos caminos salen igual de limpios a la caja. */}
-      {voucherPendiente && (
-        <div className="fixed inset-0 z-50 bg-sa-green-deep flex flex-col items-center justify-center gap-6 px-8 text-sa-cream text-center">
-          <div>
-            <p className="font-display text-3xl md:text-4xl leading-tight">Venta cobrada</p>
-            <p className="font-body text-base text-sa-cream/70 mt-2 max-w-sm">
-              ¿Imprimir el voucher de la terminal para el cliente? La nota ya salió.
-            </p>
-          </div>
-          <div className="flex flex-col sm:flex-row gap-3 w-full max-w-md">
-            <button
-              onClick={() => {
-                void imprimirVoucherBanorte(voucherPendiente.ordenId, voucherPendiente.voucher, {
-                  folio: voucherPendiente.folio, monto: voucherPendiente.monto,
-                })
-                setVoucherPendiente(null)
-                limpiarOrden()
-                navigate('/', { replace: true })
-              }}
-              className="flex-1 bg-sa-cream text-sa-green-deep py-5 rounded-sa-lg font-display text-xl active:scale-[0.98] transition-all"
-            >
-              Imprimir voucher
-            </button>
-            <button
-              onClick={() => {
-                setVoucherPendiente(null)
-                limpiarOrden()
-                navigate('/', { replace: true })
-              }}
-              className="flex-1 bg-transparent border-2 border-sa-cream/40 text-sa-cream py-5 rounded-sa-lg font-display text-xl active:scale-[0.98] transition-all"
-            >
-              Solo la nota
             </button>
           </div>
         </div>
@@ -1078,7 +1026,10 @@ export function Cobro() {
                   <span className="font-medium text-sa-green-ink flex-shrink-0">{mxn(precioDe(l.producto) * l.cantidad)}</span>
                 </div>
                 {l.personalizacion && (
-                  <p className="text-xs text-sa-strawberry leading-snug">📝 {l.personalizacion}</p>
+                  <p className="flex items-start gap-1 text-xs text-sa-strawberry leading-snug">
+                    <Nota className="w-3 h-3 shrink-0 mt-0.5" />
+                    {l.personalizacion}
+                  </p>
                 )}
               </div>
             ))}

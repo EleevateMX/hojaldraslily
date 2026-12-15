@@ -39,6 +39,7 @@ export function registrarPwa(opciones: OpcionesDeRegistro = {}): () => void {
   let esperando: ServiceWorker | null = null
   let vivo = true
   let recargando = false
+  let alVolver: (() => void) | null = null
   /**
    * Solo se recarga si NOSOTROS pedimos el cambio de versión.
    *
@@ -88,24 +89,67 @@ export function registrarPwa(opciones: OpcionesDeRegistro = {}): () => void {
         intentar()
       }
 
+      // Pídele al navegador que vuelva a BUSCAR `sw.js`.
+      //
+      // Este era el hueco que dejaba el Admin en blanco (la versión vieja
+      // trona al abrir Producción): `revisar()` solo MIRA `reg.waiting`, pero
+      // una pestaña que se queda abierta —el Admin en el teléfono, resumido
+      // horas después de un deploy— nunca hace una navegación, y sin navegar
+      // el navegador no vuelve a pedir `sw.js` por su cuenta hasta su propio
+      // tope (~24 h). Así `reg.waiting` se queda en null para siempre y el
+      // vigía no tiene qué mirar. `reg.update()` es la petición condicional
+      // diminuta que destapa la versión nueva; cuando resuelve, re-miramos.
+      function buscar() {
+        try {
+          const r = reg.update?.()
+          if (r && typeof r.then === 'function') r.then(revisar, () => {})
+        } catch {
+          // `update()` puede tirar si el registro ya no existe. Un error que
+          // nadie puede atender es peor que ninguno (CLAUDE.md §4).
+        }
+      }
+
       revisar()
+      buscar()
       reg.addEventListener('updatefound', () => {
         reg.installing?.addEventListener('statechange', revisar)
       })
 
       // El vigía vuelve a MIRAR, no solo a preguntar.
       //
-      // Hace dos cosas, y la segunda se me había escapado:
+      // Hace tres cosas, y la tercera es la que faltaba:
       //
       //   1. La versión nueva llegó mientras había un carrito abierto, así que
-      //      hay que volver a preguntar si ya se puede activar.
+      //      hay que volver a preguntar si ya se puede activar (cada 10 s,
+      //      barato y local).
       //   2. `updatefound` puede no haber llegado nunca a esta pestaña. Pasa
       //      cuando OTRA pestaña del mismo origen instaló la actualización --
       //      y en la PC de la tienda eso es lo normal, con la Caja y el Admin
       //      abiertos al mismo tiempo. Si el vigía solo consultara `esSeguro`,
       //      esta pestaña se quedaría con la versión vieja para siempre,
       //      esperando un evento que ya pasó.
-      vigia = setInterval(revisar, 10_000)
+      //   3. Y si NINGUNA pestaña la ha instalado todavía —el caso del Admin
+      //      solo en el teléfono— hay que ir a buscarla (cada 60 s), porque si
+      //      no, no hay `reg.waiting` que mirar.
+      let tics = 0
+      vigia = setInterval(() => {
+        revisar()
+        if (++tics % 6 === 0) buscar()
+      }, 10_000)
+
+      // Y en cuanto la pantalla vuelve al frente —el gesto de todos los días
+      // en el teléfono y el kiosko: la app estaba dormida y la despiertan—
+      // busca YA, sin esperar el minuto. Es el disparador que de verdad agarra
+      // «reabrí el Admin después del deploy», que es justo cómo se quedó en
+      // blanco. Activar sigue cerrado tras `esSeguro`, así que esto nunca
+      // recarga una caja a media venta: solo encuentra la versión antes.
+      if (typeof document !== 'undefined') {
+        alVolver = () => {
+          if (document.visibilityState === 'visible') buscar()
+        }
+        document.addEventListener('visibilitychange', alVolver)
+        window.addEventListener('focus', alVolver)
+      }
     })
     .catch(() => {
       // Que no se pueda registrar no es motivo para molestar a nadie: la app
@@ -118,6 +162,10 @@ export function registrarPwa(opciones: OpcionesDeRegistro = {}): () => void {
     vivo = false
     if (vigia) clearInterval(vigia)
     navigator.serviceWorker.removeEventListener('controllerchange', alCambiarDeControl)
+    if (alVolver && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', alVolver)
+      window.removeEventListener('focus', alVolver)
+    }
   }
 }
 

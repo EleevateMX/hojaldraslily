@@ -193,6 +193,150 @@ export async function listarOrdenesDeProduccion(
   }))
 }
 
+// --------------------------- la mesa, por sabor ---------------------------
+//
+// 14/12/26 — La casa pidió que producción trabaje SIN esperar una orden de
+// gerencia: que la mesa cuente cuántas masas tiene de cada sabor y apunte lo
+// que va haciendo con un «+». Ver `20261214160000_masas_de_la_mesa.sql`.
+
+// Estas tablas y funciones son nuevas y no están en los tipos generados.
+type RpcLibre = (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>
+function rpcLibre(sb: ClienteLily): RpcLibre {
+  return sb.rpc as unknown as RpcLibre
+}
+
+/** Normaliza un sabor para compararlo: sin acentos, sin mayúsculas, sin dobles espacios. */
+export function llaveDeSabor(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Las masas que tiene la mesa, por sabor (llave normalizada → masas).
+ * Un sabor que no está en el mapa es «nadie las ha apuntado», no cero.
+ */
+export async function listarMasasMesa(sb: ClienteLily): Promise<Map<string, number>> {
+  const m = new Map<string, number>()
+  for (const f of await listarMasasMesaConNombre(sb)) m.set(llaveDeSabor(f.sabor), f.masas)
+  return m
+}
+
+/** Las mismas masas, con el sabor escrito como lo apuntó la mesa (para pintarlo). */
+export async function listarMasasMesaConNombre(sb: ClienteLily): Promise<{ sabor: string; masas: number }[]> {
+  const { data, error } = await (sb as unknown as {
+    from: (t: string) => { select: (c: string) => Promise<{ data: unknown; error: unknown }> }
+  })
+    .from('masas_mesa')
+    .select('sabor, masas')
+  if (error) throw error
+  return (data ?? []) as { sabor: string; masas: number }[]
+}
+
+/** Apunta cuántas masas hay de un sabor. `null` borra la cuenta. */
+export async function apuntarMasasMesa(sb: ClienteLily, sabor: string, masas: number | null): Promise<number | null> {
+  const { data, error } = await rpcLibre(sb)('fn_mesa_masas', { p_sabor: sabor, p_masas: masas })
+  if (error) throw error
+  return data === null ? null : Number(data)
+}
+
+/**
+ * «+ Hice 1 molde». Abona a lo que gerencia pidió de ese sabor; si no hay nada
+ * pedido, lo apunta en la orden del día «Lo hizo la mesa». Gasta una masa.
+ */
+export async function hiceUnMolde(
+  sb: ClienteLily,
+  sabor: string,
+  molde?: Molde,
+): Promise<{ item_id: string; armados: number; moldes: number; masas: number | null }> {
+  const { data, error } = await rpcLibre(sb)('fn_mesa_hice_molde', { p_sabor: sabor, p_molde: molde ?? null })
+  if (error) throw error
+  return data as { item_id: string; armados: number; moldes: number; masas: number | null }
+}
+
+/** «Me equivoqué, quitar 1»: deshace el último molde de hoy que no ha entrado al horno, y regresa la masa. */
+export async function quitarUnMolde(sb: ClienteLily, sabor: string): Promise<{ armados: number; masas: number | null }> {
+  const { data, error } = await rpcLibre(sb)('fn_mesa_quitar_molde', { p_sabor: sabor })
+  if (error) throw error
+  return data as { armados: number; masas: number | null }
+}
+
+/**
+ * La cuenta de masas de la mesa. Es UNA para todos los panes (la masa de
+ * hojaldra es la misma; el sabor es el relleno): así lo corrigió la casa el
+ * 14/12/26. Vive en `masas_mesa` con este nombre.
+ */
+export const MASA = 'Masa'
+
+/** La nota con la que la base marca lo que la mesa hizo sin que se lo pidieran. */
+export const NOTA_DE_LA_MESA = 'Lo hizo la mesa'
+
+/** Cómo va un sabor hoy en la mesa de producción, sumando todas sus órdenes. */
+export interface AvanceDeSabor {
+  sabor: string
+  unidad: 'molde' | 'pieza'
+  /** Cuántos se pidieron hoy (y lo que se quedó de antes). */
+  moldes: number
+  /** Cuántos lleva armados la mesa: la «producción de panes». */
+  armados: number
+  enHorno: number
+  /** Los que ya salieron del horno: lo único que es pan de verdad. */
+  horneados: number
+  /** Masas que le quedan. `null` = nadie las ha apuntado, que no es cero. */
+  masas: number | null
+}
+
+/**
+ * Lo que la mesa de producción lleva hecho HOY, por sabor.
+ *
+ * Lo leen Empaque («¿mi pan ya viene?») y gerencia («¿cómo va?»), y por eso
+ * vive aquí: si cada pantalla sumara a su manera, dirían cosas distintas de la
+ * misma mesa. Entra lo de hoy y lo que se quedó de días anteriores; lo de
+ * mañana todavía no es avance de nadie.
+ *
+ * El sabor se agrupa sin acentos ni mayúsculas porque es texto libre.
+ */
+export function avanceDeProduccion(
+  ordenes: OrdenDeProduccion[],
+  hoy = new Date(),
+  /** Las masas de la mesa por sabor (`listarMasasMesa`). Sin mapa, se usan las del renglón. */
+  masasDeLaMesa?: Map<string, number>,
+): AvanceDeSabor[] {
+  const por = new Map<string, AvanceDeSabor>()
+  for (const o of ordenes) {
+    const dias = diasHasta(o.fecha, hoy)
+    // Lo de mañana todavía no es avance; lo de días pasados solo si sigue abierto.
+    if (o.estado === 'cancelada' || dias > 0 || (dias < 0 && o.estado === 'terminada')) continue
+    for (const i of o.items) {
+      const k = llaveDeSabor(i.sabor)
+      const a = por.get(k)
+      if (!a) {
+        por.set(k, {
+          sabor: i.sabor,
+          unidad: i.unidad,
+          moldes: i.moldes,
+          armados: i.armados,
+          enHorno: i.enHorno,
+          horneados: i.horneados,
+          masas: i.masas,
+        })
+      } else {
+        a.moldes += i.moldes
+        a.armados += i.armados
+        a.enHorno += i.enHorno
+        a.horneados += i.horneados
+        a.masas = a.masas === null && i.masas === null ? null : (a.masas ?? 0) + (i.masas ?? 0)
+      }
+    }
+  }
+  if (masasDeLaMesa) {
+    for (const [k, a] of por) a.masas = masasDeLaMesa.get(k) ?? null
+  }
+  return [...por.values()]
+}
 /**
  * Apunta cuántas masas le quedan a producción en un renglón.
  *
@@ -315,7 +459,7 @@ export interface Encargo {
   telefono: string | null
   fecha_entrega: string | null
   hora_entrega: string | null
-  estado: 'apartado' | 'pagado' | 'entregado' | 'cancelado'
+  estado: 'apartado' | 'pagado' | 'entregado' | 'cancelado' | 'no_vino'
   anticipo: number
   para_viaje: boolean
   nota: string | null
@@ -330,6 +474,8 @@ export interface Encargo {
    */
   empacado_at: string | null
   empacado_por: string | null
+  /** Quién eliminó el encargo (el cajero). Solo en los cancelados por «Eliminar». */
+  eliminado_por: string | null
   items: ItemDeEncargo[]
   /** Lo que se le cotizó al cliente: suma de los precios congelados. */
   total: number
@@ -351,6 +497,7 @@ interface FilaEncargo {
   created_at: string
   empacado_at: string | null
   empacado_por: string | null
+  eliminado_por: string | null
   encargo_items: {
     id: string
     producto_id: string
@@ -373,7 +520,7 @@ export async function listarEncargos(
     .from('encargos')
     .select(
       'id, folio, cliente, telefono, fecha_entrega, hora_entrega, estado, anticipo, para_viaje,' +
-        ' nota, creado_por, created_at, empacado_at, empacado_por,' +
+        ' nota, creado_por, created_at, empacado_at, empacado_por, eliminado_por,' +
         ' encargo_items(id, producto_id, cantidad, precio_unitario,' +
         ' productos(nombre, imagen_url))',
     )
@@ -427,6 +574,7 @@ function armarEncargos(data: unknown): Encargo[] {
       created_at: e.created_at,
       empacado_at: e.empacado_at,
       empacado_por: e.empacado_por,
+      eliminado_por: e.eliminado_por,
       items,
       total: items.reduce((s, i) => s + i.cantidad * i.precio_unitario, 0),
       piezas: items.reduce((s, i) => s + i.cantidad, 0),
@@ -478,6 +626,73 @@ export async function editarEncargo(
     p_fecha_entrega: e.fecha_entrega ?? undefined,
     p_hora_entrega: e.hora_entrega ?? undefined,
     p_nota: e.nota ?? undefined,
+  })
+  if (error) throw error
+}
+
+/** La venta de un encargo pagado, y si se puede modificar (turno actual). */
+export interface OrdenModificable {
+  orden_id: string | null
+  folio: number | null
+  total: number | null
+  modificable: boolean
+  motivo: string | null
+}
+
+/**
+ * Dice si un encargo pagado se puede MODIFICAR (cambiar lo que lleva): su venta
+ * está pagada, no cancelada/modificada y su corte sigue abierto. Devuelve la
+ * orden, folio y total para arrancar la modificación, o el motivo si no se
+ * puede (p. ej. se pagó en otro turno ya cerrado).
+ */
+export async function ordenModificableDeEncargo(
+  sb: ClienteLily,
+  encargoId: string,
+): Promise<OrdenModificable> {
+  const filas = await (sb.rpc as unknown as (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ data: unknown; error: unknown }>)('fn_encargo_orden_modificable', { p_encargo_id: encargoId })
+  if (filas.error) throw filas.error
+  const row = (filas.data as OrdenModificable[] | null)?.[0]
+  return row ?? { orden_id: null, folio: null, total: null, modificable: false, motivo: 'No se pudo consultar.' }
+}
+
+/** Los datos de un encargo que se pueden corregir sin tocar lo que lleva. */
+export interface DatosEncargo {
+  cliente: string
+  telefono?: string
+  fecha_entrega?: string
+  hora_entrega?: string
+  nota?: string
+}
+
+/**
+ * Edita SOLO los datos de un encargo —nombre, telefono, fecha, hora, nota— sin
+ * tocar lo que lleva ni el dinero. A diferencia de `editarEncargo`, esto SI
+ * funciona en un encargo ya PAGADO: cambiar el nombre o la hora de entrega no
+ * mueve inventario ni corte (la venta ya se registro; la hora es solo cuando
+ * pasan a recogerlo). Para cambiar lo que lleva de un pagado hay que modificar
+ * la venta en el Historial de la caja; eso no se hace aqui.
+ */
+export async function editarDatosEncargo(
+  sb: ClienteLily,
+  encargoId: string,
+  d: DatosEncargo,
+): Promise<void> {
+  // `fn_encargo_editar_datos` es nueva y aún no está en los tipos generados, así
+  // que se castea el nombre. INLINE sobre `sb.rpc` para no perder el `this` de
+  // supabase-js (ver marcarEncargoNoVino).
+  const { error } = await (sb.rpc as unknown as (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ error: unknown }>)('fn_encargo_editar_datos', {
+    p_encargo_id: encargoId,
+    p_cliente: d.cliente,
+    p_telefono: d.telefono ?? undefined,
+    p_fecha_entrega: d.fecha_entrega ?? undefined,
+    p_hora_entrega: d.hora_entrega ?? undefined,
+    p_nota: d.nota ?? undefined,
   })
   if (error) throw error
 }
@@ -684,7 +899,25 @@ export function loQueHayQueEmpacarPorHora(encargos: Encargo[]): FranjaPorEmpacar
  * de Realtime (`20261019180000`) y Realtime respeta RLS: solo lo ve quien
  * entró con PIN, igual que la consulta.
  */
+/** Cuenta para darle a cada suscripción un canal con nombre propio (ver abajo). */
+let contadorDeCanales = 0
+
 export function suscribirProduccion(sb: ClienteLily, onCambio: () => void): () => void {
+  // Un nombre de canal PROPIO por suscripción, no uno compartido.
+  //
+  // `sb.channel(topico)` con un nombre repetido devuelve el canal que YA
+  // existe; y si ese canal ya pasó por `.subscribe()`, agregarle otro
+  // `.on('postgres_changes', …)` revienta con «cannot add postgres_changes
+  // callbacks after subscribe()». No es un error que se atrape: tira TODA la
+  // pantalla a blanco.
+  //
+  // Pasaba cuando dos componentes de la misma página se suscribían a la vez.
+  // En Admin → Producción, `ElHorno` y `LaMesa` lo hacen —`LaMesa` se agregó
+  // el 14/12 con las masas—: el segundo reusaba el canal del primero, ya
+  // suscrito, y lo volvía a `.on()`. Por eso el Admin salía en blanco al abrir
+  // Producción, y por eso empezó justo ese día. Con un nombre único por
+  // llamada cada quien tiene su canal y nadie pisa a nadie.
+  const topico = `camino-del-pan-${++contadorDeCanales}`
   let canal: ReturnType<ClienteLily['channel']> | null = null
   let apagado = false
   let reintento: ReturnType<typeof setTimeout> | null = null
@@ -699,11 +932,12 @@ export function suscribirProduccion(sb: ClienteLily, onCambio: () => void): () =
   const conectar = () => {
     if (apagado) return
     canal = sb
-      .channel('camino-del-pan')
+      .channel(topico)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'ordenes_produccion' }, avisar)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orden_produccion_items' }, avisar)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'produccion' }, avisar)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'encargos' }, avisar)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'masas_mesa' }, avisar)
       .subscribe((estado) => {
         if (apagado) return
         if (estado === 'CHANNEL_ERROR' || estado === 'TIMED_OUT' || estado === 'CLOSED') {
@@ -820,11 +1054,21 @@ export async function clientePorTelefono(
  * El servidor acota el monto contra el total del encargo, así que no se puede
  * anticipar más de lo que se debe. Regresa el anticipo acumulado.
  */
+/**
+ * Los métodos con los que se puede recibir un anticipo.
+ *
+ * Son los mismos que el mostrador cobra a mano y que el corte sabe separar:
+ * efectivo (al cajón), `tarjeta` (Terminal 1, Banorte), `transferencia` e
+ * `inbursa` (Terminal 2). No va `rappi` —la plataforma paga el pedido entero,
+ * no abona— ni los internos (`clip`, `cortesia`, `otro`).
+ */
+export type MetodoAnticipo = 'efectivo' | 'tarjeta' | 'transferencia' | 'inbursa'
+
 export async function registrarAnticipo(
   sb: ClienteLily,
   encargoId: string,
   monto: number,
-  metodo: 'efectivo' | 'tarjeta' = 'efectivo',
+  metodo: MetodoAnticipo = 'efectivo',
 ): Promise<number> {
   const { data, error } = await sb.rpc('fn_encargo_anticipo', {
     p_encargo_id: encargoId,
@@ -933,6 +1177,89 @@ export async function cancelarEncargo(
     p_motivo: motivo ?? undefined,
   })
   if (error) throw error
+}
+
+/**
+ * Elimina un encargo y lo manda al Historial con «Eliminado por <cajero>».
+ *
+ * Es como cancelar, pero guardando QUIÉN (el servidor lo toma de la sesión, no
+ * de la pantalla). Un encargo PAGADO también se puede eliminar: eso DEVUELVE
+ * —el dinero sale del corte y el pan vuelve al inventario—, así que exige el
+ * PIN de gerencia (`autorizadoPor`) y solo del turno actual. Un no-pagado no
+ * toca dinero y no pide PIN.
+ */
+export async function eliminarEncargo(
+  sb: ClienteLily,
+  encargoId: string,
+  autorizadoPor?: string | null,
+  motivo?: string,
+): Promise<void> {
+  // `fn_encargo_eliminar` es nueva y aún no está en los tipos generados; se
+  // llama INLINE sobre `sb.rpc` para no perder el `this` de supabase-js (ver
+  // marcarEncargoNoVino).
+  const { error } = await (sb.rpc as unknown as (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ error: unknown }>)('fn_encargo_eliminar', {
+    p_encargo_id: encargoId,
+    p_autorizado_por: autorizadoPor ?? undefined,
+    p_motivo: motivo ?? undefined,
+  })
+  if (error) throw error
+}
+
+/**
+ * Marca un encargo como «No vino»: el cliente no se presentó a recogerlo.
+ *
+ * Es distinto de cancelar: la casa quería poder cerrar un no-show del día SIN
+ * borrarlo y poder volver a verlo (el cliente se confundió de día, o se anotó
+ * mal). Como 'cancelado', libera el inventario (deja de contar como apartado)
+ * y lo saca de pendientes, pero queda en el historial con su propia etiqueta.
+ * Solo desde 'apartado'; uno pagado tiene dinero del cliente y no se cierra así.
+ */
+export async function marcarEncargoNoVino(
+  sb: ClienteLily,
+  encargoId: string,
+): Promise<void> {
+  // `fn_encargo_no_vino` es nueva y todavía no está en los tipos generados del
+  // cliente, así que se castea el nombre. Se llama INLINE sobre `sb.rpc`: si se
+  // guardara en una variable (`const f = sb.rpc`) se pierde el `this` de
+  // supabase-js y revienta con «Cannot read properties of undefined (reading
+  // 'rest')». Mismo patrón que ordenes.ts/empleados.ts.
+  const { error } = await (sb.rpc as unknown as (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ error: unknown }>)('fn_encargo_no_vino', { p_encargo_id: encargoId })
+  if (error) throw error
+}
+
+/**
+ * Reactiva un encargo «No vino» cuyo cliente al final SÍ llegó: lo regresa a
+ * 'apartado' para poder cobrarlo por el camino de siempre. El cobro de encargo
+ * exige 'apartado', así que esto es el paso previo a mandarlo al carrito.
+ */
+export async function reactivarEncargo(
+  sb: ClienteLily,
+  encargoId: string,
+): Promise<void> {
+  // Inline sobre `sb.rpc` para no perder el `this` de supabase-js (ver
+  // marcarEncargoNoVino).
+  const { error } = await (sb.rpc as unknown as (
+    fn: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ error: unknown }>)('fn_encargo_reactivar', { p_encargo_id: encargoId })
+  if (error) throw error
+}
+
+/** Cómo se lee cada estado de encargo en pantalla (el crudo 'no_vino' no). */
+export function etiquetaEstadoEncargo(estado: Encargo['estado']): string {
+  switch (estado) {
+    case 'apartado': return 'Apartado'
+    case 'pagado': return 'Pagado'
+    case 'entregado': return 'Entregado'
+    case 'cancelado': return 'Cancelado'
+    case 'no_vino': return 'No vino'
+  }
 }
 
 /**
@@ -1325,21 +1652,32 @@ export function relojDelHorno(listoEn: string, ahora = new Date()) {
  */
 export async function historialDeEncargos(
   sb: ClienteLily,
-  limite = 100,
+  // Alto a propósito: la casa quiere ver TODO el historial de encargos, no
+  // solo los últimos cien. Con el volumen de la tienda, 1000 es «todo» por
+  // mucho tiempo; si algún día sobra, se le pone un filtro de fecha.
+  limite = 1000,
 ): Promise<Encargo[]> {
   const { data, error } = await sb
     .from('encargos')
     .select(
       'id, folio, cliente, telefono, fecha_entrega, hora_entrega, estado, anticipo, para_viaje,' +
-        ' nota, creado_por, created_at, empacado_at, empacado_por,' +
+        ' nota, creado_por, created_at, empacado_at, empacado_por, eliminado_por,' +
         ' encargo_items(id, producto_id, cantidad, precio_unitario,' +
         ' productos(nombre, imagen_url))',
     )
-    // El historial son los encargos CERRADOS: entregados o cancelados. Un
-    // 'pagado' sin entregar NO va aqui —sigue en pendientes— para que no
-    // aparezca en las dos listas a la vez.
-    .in('estado', ['entregado', 'cancelado'])
-    .order('created_at', { ascending: false })
+    // El historial son los encargos CERRADOS: entregados, cancelados o los que
+    // el cliente no vino a recoger. Un 'pagado' sin entregar NO va aqui —sigue
+    // en pendientes— para que no aparezca en las dos listas a la vez.
+    .in('estado', ['entregado', 'cancelado', 'no_vino'])
+    // Ordenado por CUANDO SE CERRO (updated_at), no por cuando se creo. Era el
+    // reclamo de la casa: «los encargos entregados no se iban al historial». Si
+    // se piden: un encargo creado el martes y entregado el domingo (el cliente
+    // pago y volvio al dia siguiente por la lluvia) salia hundido cinco dias
+    // abajo, debajo de todo lo creado despues —parecia que no estaba—. Con
+    // updated_at, lo recien entregado sale ARRIBA, que es donde el mostrador lo
+    // busca al acabar de entregarlo. `nullsLast` por si algun encargo viejo no
+    // trae updated_at.
+    .order('updated_at', { ascending: false, nullsFirst: false })
     .limit(limite)
   if (error) throw error
   return armarEncargos(data)
@@ -1451,7 +1789,13 @@ export function diasHasta(fecha: string, hoy = new Date()): number {
 export function tituloDelDia(fecha: string | null, hoy = new Date()): string {
   if (!fecha) return 'Sin fecha'
   const dia = new Date(fecha + 'T12:00:00')
-  const largo = dia.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric' })
+  // El MES va siempre: la casa pidió que no se confunda «jueves 24» de
+  // diciembre con «jueves 24» de enero, que es lo que pasaba cuando el rótulo
+  // solo traía el día y el número. Se arma a mano para controlar el formato
+  // («miércoles 21 de noviembre», sin la coma que mete toLocaleDateString).
+  const semana = dia.toLocaleDateString('es-MX', { weekday: 'long' })
+  const mes = dia.toLocaleDateString('es-MX', { month: 'long' })
+  const largo = `${semana} ${dia.getDate()} de ${mes}`
   const conMayuscula = largo.charAt(0).toUpperCase() + largo.slice(1)
   const d = diasHasta(fecha, hoy)
   if (d === 0) return `Hoy · ${largo}`

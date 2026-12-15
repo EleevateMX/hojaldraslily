@@ -87,6 +87,10 @@ createRoot(document.getElementById('root')!).render(
             { concepto: 'Venta de pan y productos de panadería · Folio 1356', importe: 7695 },
           ],
         })}
+        fuenteCobertura={async (d, h) => ({
+          primera_nota: 1856, ultima_nota: 2147, notas: d === h ? 73 : 292,
+          total: d === h ? 8120.5 : 106220, ya_amparadas: 0, ya_nominadas: 0,
+        })}
         alTimbrar={async (): Promise<ResultadoTimbrado> => avisoSecretos}
         alTimbrarPeriodo={async (): Promise<ResultadoTimbrado> => avisoSecretos}
         alTimbrarManual={async (): Promise<ResultadoTimbrado> => avisoSecretos}

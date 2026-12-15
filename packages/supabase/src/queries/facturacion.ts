@@ -58,14 +58,68 @@ export interface VentaDelPeriodo extends VentaDelDia {
   fecha: string
 }
 
-/** Qué se factura en un rango de fechas: las ventas pagadas, una por folio. */
-export async function ventasDelPeriodo(sb: ClienteLily, desde: string, hasta: string): Promise<VentaDelPeriodo[]> {
-  return (await rpc<VentaDelPeriodo[] | null>(sb, 'fn_facturacion_periodo', { p_desde: desde, p_hasta: hasta })) ?? []
+/**
+ * Qué se factura en un rango de fechas: las ventas pagadas, una por folio.
+ * Con `banco` ('tarjeta'|'inbursa'|'transferencia') trae solo la parte de ese
+ * banco, para timbrar la global por banco.
+ */
+export async function ventasDelPeriodo(
+  sb: ClienteLily,
+  desde: string,
+  hasta: string,
+  banco?: string,
+): Promise<VentaDelPeriodo[]> {
+  return (await rpc<VentaDelPeriodo[] | null>(
+    sb,
+    banco ? 'fn_facturacion_periodo_banco' : 'fn_facturacion_periodo',
+    banco ? { p_desde: desde, p_hasta: hasta, p_banco: banco } : { p_desde: desde, p_hasta: hasta },
+  )) ?? []
 }
 
 /** El historial de facturas globales en un rango de fechas. */
 export async function facturasListar(sb: ClienteLily, desde: string, hasta: string): Promise<FacturaGlobal[]> {
   return (await rpc<FacturaGlobal[] | null>(sb, 'fn_facturas_listar', { p_desde: desde, p_hasta: hasta })) ?? []
+}
+
+// --------- Desglose por método (informativo, para contabilidad) ------------
+// La contadora quiere ver, de un periodo, cuánto entró por cada forma de pago
+// para saber qué timbrar al SAT. Es de solo lectura (no timbra). La global de
+// hoy ampara solo lo de tarjeta; el efectivo se timbra aparte (Monto manual).
+
+/** Lo que entró por un método en el periodo, con el rango de folios de ese método. */
+export interface DesgloseMetodo {
+  /** `efectivo` | `tarjeta` | `inbursa` | `transferencia` | `rappi` | … */
+  metodo: string
+  /** Cuántas notas (folios) tuvieron algo de ese método. */
+  notas: number
+  /** Importe cobrado por ese método (las partes de un pago mixto cuentan por separado). */
+  importe: number
+  primera_nota: number | null
+  ultima_nota: number | null
+}
+
+/** El desglose de ventas por método de pago en un rango de fechas (informativo). */
+export async function desgloseVentasPeriodo(sb: ClienteLily, desde: string, hasta: string): Promise<DesgloseMetodo[]> {
+  return (await rpc<DesgloseMetodo[] | null>(sb, 'fn_ventas_desglose_periodo', { p_desde: desde, p_hasta: hasta })) ?? []
+}
+
+/** Qué notas abarca un periodo: de cuál a cuál, cuántas, su total y cuántas ya se facturaron. */
+export interface CoberturaPeriodo {
+  primera_nota: number | null
+  ultima_nota: number | null
+  notas: number
+  total: number
+  ya_amparadas: number
+  ya_nominadas: number
+}
+
+/** La cobertura de un periodo (de qué nota a qué nota abarca), para el timbrado. */
+export async function periodoCobertura(sb: ClienteLily, desde: string, hasta: string): Promise<CoberturaPeriodo | null> {
+  const filas = await rpc<CoberturaPeriodo[] | null>(sb, 'fn_periodo_cobertura', { p_desde: desde, p_hasta: hasta })
+  const c = filas && filas[0]
+  // La función siempre devuelve una fila; si el periodo está vacío, viene con
+  // folios en null. Eso se trata como «sin notas», no como un error.
+  return c && c.primera_nota != null ? c : (c ?? null)
 }
 
 /** Un renglón de una factura/prefactura: su concepto (con el folio) y su importe. */
@@ -149,12 +203,12 @@ export type PeriodicidadGlobal = '02' | '03' | '04' // semanal | quincenal | men
  */
 export async function timbrarPeriodo(
   sb: ClienteLily,
-  args: { desde: string; hasta: string; periodicidad?: PeriodicidadGlobal; ambiente?: 'pro' | 'pruebas'; soloGuardar?: boolean; comentario?: string; renglonUnico?: boolean },
+  args: { desde: string; hasta: string; periodicidad?: PeriodicidadGlobal; ambiente?: 'pro' | 'pruebas'; soloGuardar?: boolean; comentario?: string; renglonUnico?: boolean; banco?: string },
 ): Promise<ResultadoTimbrado> {
   return invocarFn<ResultadoTimbrado>(sb, 'contadigital-facturar', {
     modo: 'periodo', desde: args.desde, hasta: args.hasta,
     periodicidad: args.periodicidad, ambiente: args.ambiente, solo_guardar: args.soloGuardar,
-    comentario: args.comentario, renglon_unico: args.renglonUnico,
+    comentario: args.comentario, renglon_unico: args.renglonUnico, banco: args.banco,
   })
 }
 
@@ -321,4 +375,93 @@ export async function timbrarFolio(
 /** El historial de facturas nominativas en un rango de fechas. */
 export async function facturasNominativasListar(sb: ClienteLily, desde: string, hasta: string): Promise<FacturaNominativa[]> {
   return (await rpc<FacturaNominativa[] | null>(sb, 'fn_facturas_nominativas_listar', { p_desde: desde, p_hasta: hasta })) ?? []
+}
+
+// --------------------------- Conciliación (Fei) ---------------------------
+//
+// ContaDigital manda. Mientras se gastan los timbres de Fei, algunos folios se
+// facturan en Fei (fuera del sistema). Para que el global de ContaDigital no
+// los vuelva a cobrar, se marcan por folio y el global los descuenta —igual
+// que a un nominado—. Ver `20261215130000_facturado_externo_fei.sql`.
+
+export type EstadoFacturacion = 'sin_facturar' | 'nominativa' | 'global' | 'fei'
+
+/** Un folio del periodo con su método y su estado de facturación. */
+export interface FolioConciliacion {
+  folio: number
+  fecha: string
+  hora: string
+  canal: string
+  /** Total de la nota. */
+  total: number
+  /** La parte de TARJETA (tarjeta + inbursa): lo que el global factura. */
+  total_tarjeta: number
+  /** Métodos de pago, separados por coma: `efectivo`, `tarjeta`, `tarjeta, efectivo`… */
+  metodos: string
+  estado: EstadoFacturacion
+}
+
+/** La conciliación de un periodo, folio por folio. */
+export async function conciliacionPeriodo(
+  sb: ClienteLily,
+  desde: string,
+  hasta: string,
+): Promise<FolioConciliacion[]> {
+  return (await rpc<FolioConciliacion[] | null>(sb, 'fn_conciliacion_periodo', { p_desde: desde, p_hasta: hasta })) ?? []
+}
+
+/** Marca un folio como facturado aparte (Fei): lo saca del global. */
+export async function marcarFolioFei(
+  sb: ClienteLily,
+  folio: number,
+  uuid?: string | null,
+  folioExterno?: string | null,
+): Promise<{ folio: number; estado: string; total_tarjeta: number }> {
+  return await rpc(sb, 'fn_folio_facturar_externo', {
+    p_folio: folio,
+    p_sistema: 'fei',
+    p_uuid: uuid ?? null,
+    p_folio_externo: folioExterno ?? null,
+  })
+}
+
+/** Quita la marca de Fei de un folio (vuelve a contar en el global). */
+export async function desmarcarFolioFei(
+  sb: ClienteLily,
+  folio: number,
+): Promise<{ folio: number; estado: string }> {
+  return await rpc(sb, 'fn_folio_desfacturar_externo', { p_folio: folio })
+}
+
+/** El resumen de 4 números del global por periodo. */
+export interface ResumenGlobal {
+  /** Folios del periodo con algo facturable (terminal o transferencia). */
+  folios_periodo: number
+  /** Total de ventas por terminal (tarjeta+inbursa) y transferencia. El efectivo va aparte. */
+  total_ventas: number
+  /** Lo ya facturado (nominado, amparado por otro global, o marcado en Fei). */
+  total_facturado: number
+  /** Lo que timbraría el global: total_ventas − total_facturado. */
+  total_global: number
+}
+
+/** El resumen del global de un periodo (para el panel de 4 números). */
+export async function resumenGlobalPeriodo(sb: ClienteLily, desde: string, hasta: string): Promise<ResumenGlobal> {
+  const filas = await rpc<ResumenGlobal[] | null>(sb, 'fn_facturacion_resumen_periodo', { p_desde: desde, p_hasta: hasta })
+  return (filas && filas[0]) ?? { folios_periodo: 0, total_ventas: 0, total_facturado: 0, total_global: 0 }
+}
+
+/** El global de un periodo, separado por banco (para facturar por banco). */
+export interface ResumenBanco {
+  /** `tarjeta` (Banorte) · `inbursa` (Terminal 2) · `transferencia`. */
+  metodo: 'tarjeta' | 'inbursa' | 'transferencia'
+  ventas: number
+  facturado: number
+  /** ventas − facturado: lo que de ese banco va al global. */
+  para_global: number
+}
+
+/** El resumen del global por BANCO (Banorte / Inbursa / Transferencia). */
+export async function resumenPorBanco(sb: ClienteLily, desde: string, hasta: string): Promise<ResumenBanco[]> {
+  return (await rpc<ResumenBanco[] | null>(sb, 'fn_facturacion_resumen_por_banco', { p_desde: desde, p_hasta: hasta })) ?? []
 }

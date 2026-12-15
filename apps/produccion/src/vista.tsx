@@ -1,431 +1,515 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   diasHasta,
   horaEn12h,
   minutosDeHora,
-  loQueHayQueEmpacarPorHora,
-  partirNombreDeVenta,
   type OrdenDeProduccion,
   type ItemDeProduccion,
-  type Encargo,
 } from '@lily/supabase'
 import { urlDeFoto } from '@lily/utils'
 
 /**
- * Lo encargado para HOY, por hora y por producto, para la mesa de producción.
- *
- * Es la pregunta de la casa tal cual: «¿qué hay que tener antes de las 12?
- * — diez de jamón y queso y cinco Fiesta». Una orden de producción dice
- * cuánto hornear; esto dice **para cuándo**, que es lo que decide qué molde
- * se arma primero.
- *
- * Solo lo de hoy (o sin fecha, que cuenta como hoy) y solo lo que todavía no
- * está empacado: lo que ya está en su caja no le toca a esta mesa. Vacío no
- * se pinta — una franja que siempre dice «0» deja de mirarse.
- */
-export function EncargosPorHora({ encargos, hoy = new Date() }: { encargos: Encargo[]; hoy?: Date }) {
-  const deHoy = encargos.filter(
-    (e) => !e.empacado_at && (e.fecha_entrega === null || diasHasta(e.fecha_entrega, hoy) <= 0),
-  )
-  const franjas = loQueHayQueEmpacarPorHora(deHoy)
-  if (franjas.length === 0) return null
-  const piezas = deHoy.reduce((s, e) => s + e.piezas, 0)
-
-  return (
-    <section className="bg-sa-banana/15 border-2 border-sa-banana rounded-sa-lg p-5">
-      <div className="flex items-baseline justify-between gap-4 mb-3">
-        <p className="font-display text-2xl text-sa-green-ink">Encargado para hoy</p>
-        <p className="font-mono text-xs uppercase tracking-wide text-sa-green-ink/50">
-          {deHoy.length} encargo{deHoy.length === 1 ? '' : 's'} · {piezas} pieza{piezas === 1 ? '' : 's'}
-        </p>
-      </div>
-      <div className="space-y-3">
-        {franjas.map((f) => (
-          <div key={f.minutos ?? 'sin-hora'} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <p className="font-display text-xl text-sa-green-deep w-56 shrink-0 whitespace-nowrap">{f.titulo}</p>
-            <div className="flex flex-wrap gap-2">
-              {f.lista.map((p) => {
-                const { sabor, medida } = partirNombreDeVenta(p.producto)
-                return (
-                  <span
-                    key={p.producto_id}
-                    className="bg-white border border-sa-banana/50 rounded-full px-3 py-1 font-body text-base text-sa-green-ink"
-                  >
-                    <span className="font-display text-xl tabular-nums">{p.cantidad}</span> {sabor}
-                    {medida && <span className="text-sa-green-ink/50"> · {medida}</span>}
-                  </span>
-                )
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
-    </section>
-  )
-}
-
-/**
- * Lo que se PINTA en la mesa de producción: los renglones, las tarjetas y el
- * corte por día.
+ * Lo que se PINTA en la mesa de producción (la **P** del camino C → P → H → E).
  *
  * Vive aparte de `App.tsx` por una razón práctica: `App` abre el cliente de
- * Supabase al cargarse, así que no se puede montar sin llaves y la pantalla
- * solo se podía revisar en la tienda. Esto se monta con datos de mentira y se
- * mira en un navegador (`mirar/produccion.html`) — que es como salieron los
- * tres defectos que nadie vio leyendo el código (§4).
+ * Supabase al cargarse, así que la pantalla solo se podía revisar en la tienda.
+ * Esto se monta con datos de mentira y se mira en un navegador
+ * (`mirar/produccion.html`) — que es como salieron los defectos que nadie vio
+ * leyendo el código (§4).
+ *
+ * 15/12/26 — La casa rediseñó esta pantalla (videos). Vuelve a ser **por lo que
+ * se manda a hacer**, no por catálogo:
+ *
+ *   • Arriba, UNA cuenta de masas para todos los panes, que se **teclea/suma a
+ *     mano** (48 = 1 masa, 24 = ½ masa; el descuento ya no es automático).
+ *   • En blanco cuando no hay nada mandado a producir: cada pan **aparece al
+ *     mandarlo** y **desaparece al terminarlo**.
+ *   • Cada tarjeta dice en grande el **tamaño pedido** —Grande (48) o Chica
+ *     (24), separados— con «van X de Y · faltan Z», y botones Hice 1 / +2 / +5
+ *     / +10. Sin la columna de encargos por hora de la derecha.
+ *
+ * Aquí **no** entra nada al inventario: un molde armado es masa, no es pan. El
+ * inventario sube cuando el pan SALE del horno.
  */
 
 /**
- * Cuántas masas le quedan a la mesa, debajo del molde.
+ * Teclado grande para escribir cuántas masas hay.
  *
- * Lo **teclea producción**, no lo calcula el sistema: una masa no rinde
- * siempre los mismos moldes y quien la está amasando lo sabe mejor que
- * cualquier cuenta. Sirve para contestar lo único que se pregunta a media
- * mañana en esa mesa — «¿alcanza para lo que falta?».
- *
- * Sin apuntar se lee **«—»** y no «0», que es la misma regla de
- * `paquetes_posibles = null` (§4): la ausencia de un dato no es un cero. Un
- * «0 masas» que nadie escribió manda a alguien a amasar sin necesidad.
- *
- * Los botones son −/+ y el número se **toca para teclearlo**: ajustar de uno
- * en uno es el gesto de la mesa, pero al empezar el día se escribe «8» de
- * golpe y no se toca «+» ocho veces.
+ * La mesa la usan personas de 45 años para arriba con las manos en la masa:
+ * números de 80 px, una pregunta en grande y dos botones claros. Antes se
+ * escribía con `window.prompt`, que en la táctil sacaba el teclado de Windows
+ * (o nada).
  */
-export function Masas({
-  item,
-  ocupado,
-  onApuntar,
+export function TecladoDeMasas({
+  valor,
+  onGuardar,
+  onCerrar,
 }: {
-  item: ItemDeProduccion
-  ocupado: boolean
-  onApuntar: (masas: number | null) => void
+  valor: number | null
+  onGuardar: (masas: number | null) => void
+  onCerrar: () => void
 }) {
-  function teclear() {
-    const r = window.prompt(
-      `¿Cuántas masas quedan de ${item.sabor}?\n(vacío = borrar la cuenta)`,
-      item.masas === null ? '' : String(item.masas),
-    )
-    if (r === null) return
-    const limpio = r.trim()
-    if (limpio === '') return onApuntar(null)
-    const n = Number(limpio)
-    if (!Number.isFinite(n) || n < 0) return
-    onApuntar(Math.floor(n))
-  }
-
-  if (item.masas === null) {
-    return (
-      <button
-        disabled={ocupado}
-        onClick={teclear}
-        className="font-mono text-[11px] uppercase tracking-wide text-sa-green-ink/40 underline decoration-dotted mt-1 disabled:opacity-50"
-      >
-        Apuntar masas
-      </button>
-    )
+  const [texto, setTexto] = useState(valor === null ? '' : String(valor))
+  // El primer número que se toca REEMPLAZA al que estaba: quien ve «3» y toca
+  // «5» quiere decir cinco, no treinta y cinco.
+  const [nuevo, setNuevo] = useState(true)
+  const tecla = 'h-20 rounded-sa-lg font-display text-4xl active:scale-95 transition-transform'
+  function poner(d: string) {
+    setTexto((t) => (nuevo || t === '0' ? d : t.length >= 3 ? t : t + d))
+    setNuevo(false)
   }
 
   return (
-    <div className="flex items-center gap-1.5 mt-1.5">
-      <button
-        disabled={ocupado || item.masas <= 0}
-        onClick={() => onApuntar(item.masas! - 1)}
-        className="w-8 h-8 rounded-sa border border-sa-green-ink/15 text-sa-green-ink/60 font-display leading-none active:scale-95 transition-transform disabled:opacity-25"
-        title="Se gastó una masa"
-      >
-        −
-      </button>
-      <button
-        disabled={ocupado}
-        onClick={teclear}
-        className="font-mono text-xs uppercase tracking-wide text-sa-green-ink/70 px-2 py-1 rounded-sa bg-sa-green-ink/[0.06] disabled:opacity-50"
-      >
-        {item.masas} masa{item.masas === 1 ? '' : 's'}
-      </button>
-      <button
-        disabled={ocupado}
-        onClick={() => onApuntar(item.masas! + 1)}
-        className="w-8 h-8 rounded-sa border border-sa-green-ink/15 text-sa-green-ink/60 font-display leading-none active:scale-95 transition-transform disabled:opacity-50"
-        title="Llegó otra masa"
-      >
-        +
-      </button>
+    <div className="fixed inset-0 z-50 bg-sa-green-ink/60 grid place-items-center p-4" onClick={onCerrar}>
+      <div className="bg-sa-cream-soft rounded-sa-lg shadow-sa w-full max-w-md p-7" onClick={(e) => e.stopPropagation()}>
+        <p className="font-display text-3xl text-sa-green-ink text-center mt-1">¿Cuántas masas tienes?</p>
+        <p className="font-display text-7xl text-center text-[#8a5a22] my-5 h-20 tabular-nums">{texto === '' ? '—' : texto}</p>
+        <div className="grid grid-cols-3 gap-3">
+          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+            <button key={d} onClick={() => poner(d)} className={`${tecla} bg-white text-sa-green-ink border-2 border-sa-banana/40`}>
+              {d}
+            </button>
+          ))}
+          <button
+            onClick={() => {
+              setTexto('')
+              setNuevo(false)
+            }}
+            className={`${tecla} bg-sa-cream-warm text-sa-green-ink text-2xl`}
+          >
+            Borrar
+          </button>
+          <button onClick={() => poner('0')} className={`${tecla} bg-white text-sa-green-ink border-2 border-sa-banana/40`}>
+            0
+          </button>
+          <button
+            onClick={() => {
+              setTexto((t) => t.slice(0, -1))
+              setNuevo(false)
+            }}
+            className={`${tecla} bg-sa-cream-warm text-sa-green-ink`}
+            aria-label="Quitar el último número"
+          >
+            ⌫
+          </button>
+        </div>
+        <div className="grid grid-cols-2 gap-3 mt-5">
+          <button onClick={onCerrar} className="h-16 rounded-sa-lg border-2 border-sa-green-ink/20 font-display text-2xl text-sa-green-ink">
+            Cancelar
+          </button>
+          <button
+            onClick={() => onGuardar(texto === '' ? null : Number(texto))}
+            className="h-16 rounded-sa-lg bg-sa-mint text-white font-display text-2xl active:scale-95 transition-transform"
+          >
+            Guardar
+          </button>
+        </div>
+      </div>
     </div>
   )
 }
 
-/** Un renglón: un sabor y cuántos moldes van armados de los que se pidieron. */
-export function Renglon({
-  item,
+/**
+ * ① La masa de la mesa, UNA para todos los panes, hasta arriba.
+ *
+ * La masa de hojaldra es la misma para todos los sabores (el sabor es el
+ * relleno). Se **teclea y se suma a mano**: 48 = 1 masa, 24 = ½ masa. Ya no se
+ * descuenta sola al marcar un molde (lo pidió la casa, 15/12): una masa no
+ * rinde siempre los mismos moldes, así que la cuenta de verdad la lleva quien
+ * amasa. Sin apuntar se lee **«—»** y no «0» (§4). En carmín cuando queda una o
+ * ninguna: el aviso de «hay que amasar».
+ */
+export function MasaDeLaMesa({
+  masas,
   ocupado,
-  onMarcar,
-  onApuntarMasas,
+  onApuntar,
 }: {
-  item: ItemDeProduccion
+  masas: number | null
   ocupado: boolean
-  onMarcar: (armados: number) => void
-  onApuntarMasas: (masas: number | null) => void
+  onApuntar: (masas: number | null) => void
 }) {
-  const foto = urlDeFoto(item.imagen_url, import.meta.env.BASE_URL)
-  const falta = Math.max(0, item.moldes - item.armados)
-  const listo = falta === 0
-  // No se puede desarmar lo que ya se fue al horno o ya salió de él.
-  const piso = item.enHorno + item.horneados
-  // La palabra de este renglón: un molde de guayaba y una rosca se cuentan
-  // distinto, y los botones tienen que decirlo.
-  const unidad = item.unidad === 'pieza' ? 'pieza' : 'molde'
+  const [teclado, setTeclado] = useState(false)
+  const sinDato = masas === null
+  const alerta = !sinDato && masas! <= 1
+  const color = alerta ? 'text-sa-green-deep' : 'text-[#8a5a22]'
+  const boton = [
+    'flex flex-col items-center justify-center w-24 h-20 shrink-0 rounded-sa-lg border-2 bg-white',
+    'active:scale-95 transition-transform disabled:opacity-30',
+    alerta ? 'border-sa-green-deep/40 text-sa-green-deep' : 'border-sa-banana/60 text-[#8a5a22]',
+  ].join(' ')
 
   return (
     <div
       className={[
-        'rounded-sa-lg border-2 p-5 transition-colors',
-        listo ? 'bg-sa-mint/10 border-sa-mint/50' : 'bg-white border-sa-green-ink/10',
+        'rounded-sa-lg border-2 p-4 grid gap-4 items-center grid-cols-1 lg:grid-cols-[minmax(14rem,1fr)_minmax(0,1.3fr)]',
+        alerta ? 'border-sa-green-deep bg-sa-green-deep/[0.06]' : sinDato ? 'border-dashed border-sa-banana bg-sa-cream-soft' : 'border-sa-banana bg-sa-cream-soft',
       ].join(' ')}
     >
-      <div className="flex items-center gap-3 md:gap-4">
-        {foto && <img src={foto} alt="" className="hidden sm:block w-16 h-16 object-contain shrink-0" />}
+      <div>
+        <p className={['font-display text-3xl leading-tight', alerta ? 'text-sa-green-deep' : 'text-sa-green-ink'].join(' ')}>
+          Masas para todos los panes
+        </p>
+        <p className="font-body text-base text-sa-green-ink/70 mt-1 leading-snug">
+          La teclea quien amasa. <b>48 = 1 masa · 24 = ½ masa.</b>
+        </p>
+      </div>
+      <div className="flex items-center gap-3">
+        <button disabled={ocupado || sinDato || masas! <= 0} onClick={() => onApuntar(masas! - 1)} className={boton}>
+          <span className="font-display text-4xl leading-none">−</span>
+          <span className="font-body text-sm font-semibold mt-1">Se acabó una</span>
+        </button>
+        <button
+          disabled={ocupado}
+          onClick={() => setTeclado(true)}
+          className="flex-1 min-w-0 text-center rounded-sa-lg py-1 hover:bg-white/60 disabled:opacity-50"
+        >
+          <span className={['block font-display text-7xl leading-none tabular-nums', sinDato ? 'text-sa-green-ink/35' : color].join(' ')}>
+            {sinDato ? '—' : masas}
+          </span>
+          <span className={['block font-body text-base font-semibold mt-1', sinDato ? 'text-sa-green-ink/60' : color].join(' ')}>
+            {sinDato
+              ? 'Toca aquí para escribir'
+              : alerta
+                ? masas === 0
+                  ? '¡Ya no hay masa! Hay que amasar'
+                  : '¡Queda 1! Hay que amasar'
+                : 'masas'}
+          </span>
+        </button>
+        <button disabled={ocupado} onClick={() => onApuntar((masas ?? 0) + 1)} className={boton}>
+          <span className="font-display text-4xl leading-none">+</span>
+          <span className="font-body text-sm font-semibold mt-1">Llegó una</span>
+        </button>
+      </div>
+      {teclado && (
+        <TecladoDeMasas
+          valor={masas}
+          onCerrar={() => setTeclado(false)}
+          onGuardar={(m) => {
+            setTeclado(false)
+            onApuntar(m)
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+/** Un renglón de una orden que la mesa todavía tiene que armar. */
+export interface Pendiente {
+  orden: OrdenDeProduccion
+  item: ItemDeProduccion
+}
+
+/**
+ * Lo que hay que producir AHORA: un renglón por lo que gerencia mandó y la mesa
+ * todavía no termina. Sale de las órdenes, no del catálogo — por eso la
+ * pantalla está en blanco cuando no hay nada mandado.
+ *
+ * Se queda con lo de hoy (o lo que se pasó de días anteriores y sigue abierto),
+ * sin lo cancelado ni lo ya armado completo (eso «desaparece al terminarlo»).
+ * Un molde de 48 y uno de 24 del mismo sabor son dos renglones distintos: se
+ * ven separados, como pidió la casa.
+ */
+export function pendientesDeProducir(ordenes: OrdenDeProduccion[], ahora = new Date()): Pendiente[] {
+  const ahoraMin = ahora.getHours() * 60 + ahora.getMinutes()
+  const lista: Pendiente[] = []
+  for (const o of ordenes) {
+    if (o.estado === 'cancelada') continue
+    const dias = diasHasta(o.fecha, ahora)
+    if (dias > 0) continue // de mañana todavía no
+    for (const item of o.items) {
+      if (item.unidad !== 'molde' && item.unidad !== 'pieza') continue
+      // Ya armado completo: desaparece (lo que sigue es cosa del horno).
+      if (item.armados >= item.moldes) continue
+      lista.push({ orden: o, item })
+    }
+  }
+  // Primero lo que se pasó de su hora, luego por hora, luego por sabor. El
+  // orden NO depende de «van X»: un renglón que brinca bajo el dedo hace que el
+  // siguiente toque caiga en otro pan.
+  const rango = (p: Pendiente): [number, number] => {
+    const min = minutosDeHora(p.orden.hora_objetivo)
+    const tarde = min !== null && ahoraMin > min
+    return [tarde ? 0 : 1, min ?? 9999]
+  }
+  return lista
+    .map((p) => ({ p, r: rango(p) }))
+    .sort((a, b) => a.r[0] - b.r[0] || a.r[1] - b.r[1] || a.p.item.sabor.localeCompare(b.p.item.sabor, 'es'))
+    .map((x) => x.p)
+}
+
+/** Lo que ya se armó completo hoy: para el cajón de «Terminados», por si hay que deshacer. */
+export function terminadosDeHoy(ordenes: OrdenDeProduccion[], ahora = new Date()): Pendiente[] {
+  const lista: Pendiente[] = []
+  for (const o of ordenes) {
+    if (o.estado === 'cancelada' || diasHasta(o.fecha, ahora) !== 0) continue
+    for (const item of o.items) {
+      if ((item.unidad === 'molde' || item.unidad === 'pieza') && item.moldes > 0 && item.armados >= item.moldes) {
+        lista.push({ orden: o, item })
+      }
+    }
+  }
+  return lista
+}
+
+/** Cómo se lee el tamaño de un renglón: Grande (48) / Chica (24) / Por pieza. */
+export function tamanoDelItem(item: ItemDeProduccion): string {
+  if (item.unidad === 'pieza') return 'Por pieza'
+  return item.molde === 24 ? 'Chica · 24' : 'Grande · 48'
+}
+
+/**
+ * Una tarjeta de producción: un sabor, un tamaño, y «van X de Y · faltan Z»
+ * con botones grandes. Es lo que la mesa toca con las manos en la masa.
+ */
+export function TarjetaDeProduccion({
+  pendiente,
+  ahora,
+  ocupado,
+  onMarcar,
+}: {
+  pendiente: Pendiente
+  ahora: Date
+  ocupado: boolean
+  onMarcar: (item: ItemDeProduccion, total: number) => void
+}) {
+  const { orden, item } = pendiente
+  const foto = urlDeFoto(item.imagen_url, import.meta.env.BASE_URL)
+  const falta = Math.max(0, item.moldes - item.armados)
+  // «Quitar» baja hasta 0: en el modelo nuevo marcar es producir (y mueve
+  // inventario), así que bajar un molde es corregir, no algo imposible.
+  const piso = 0
+  const pct = item.moldes > 0 ? Math.min(100, Math.round((item.armados / item.moldes) * 100)) : 0
+  const min = minutosDeHora(orden.hora_objetivo)
+  const ahoraMin = ahora.getHours() * 60 + ahora.getMinutes()
+  const tarde = min !== null && ahoraMin > min
+  const esPieza = item.unidad === 'pieza'
+  const unidad = esPieza ? 'pieza' : 'molde'
+  const tam = tamanoDelItem(item)
+  // «+N»: sube el TOTAL, topado en lo pedido. armarMoldes recibe el total.
+  const marcar = (delta: number) => onMarcar(item, Math.min(item.moldes, item.armados + delta))
+
+  return (
+    <div
+      className={[
+        'rounded-sa-lg border-2 p-4',
+        tarde ? 'bg-white border-sa-green-deep' : 'bg-white border-sa-green/30',
+      ].join(' ')}
+    >
+      <div className="flex items-start gap-3">
+        {foto && <img src={foto} alt="" className="w-12 h-12 object-contain shrink-0 mt-0.5" />}
         <div className="min-w-0 flex-1">
-          <p className="font-display text-2xl leading-tight text-sa-green-ink">{item.sabor}</p>
-          <p className="font-mono text-xs uppercase tracking-wide text-sa-green-ink/50 mt-1">
-            {/* En piezas no se escribe «moldes de 48»: las roscas y los panes
-                no salen de un molde, y anunciarles uno es anunciar cuadros que
-                no existen. */}
-            {item.unidad === 'pieza'
-              ? 'se cuenta por piezas'
-              : `moldes de ${item.molde} cuadros`}
-          </p>
-          <Masas item={item} ocupado={ocupado} onApuntar={onApuntarMasas} />
-          {(item.enHorno > 0 || item.horneados > 0) && (
-            <p className="font-body text-xs text-sa-green-ink/55 mt-1">
-              {item.enHorno > 0 && `${item.enHorno} en el horno`}
-              {item.enHorno > 0 && item.horneados > 0 && ' · '}
-              {item.horneados > 0 &&
-                `${item.horneados} ya ${item.horneados === 1 ? 'salió' : 'salieron'}`}
-            </p>
-          )}
-        </div>
-        <div className="text-right shrink-0">
-          <p className="font-display text-4xl leading-none text-sa-green-ink">
-            {item.armados}
-            <span className="text-2xl text-sa-green-ink/35"> / {item.moldes}</span>
-          </p>
-          <p className="font-mono text-[11px] uppercase tracking-wide text-sa-green-ink/45 mt-1">
-            {listo ? 'todo armado' : `faltan ${falta} ${unidad}${falta === 1 ? '' : 's'}`}
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <p className="font-display text-4xl leading-none text-sa-green-ink">{item.sabor}</p>
+            <span
+              className={[
+                'font-display text-xl rounded-full px-3 py-0.5',
+                esPieza ? 'bg-sa-banana/25 text-[#8a5a22]' : item.molde === 24 ? 'bg-sa-mint/20 text-sa-green-deep' : 'bg-sa-green/12 text-sa-green-deep',
+              ].join(' ')}
+            >
+              {tam}
+            </span>
+          </div>
+          <p className="font-body text-base text-sa-green-ink/55 mt-1">
+            Orden #{orden.folio}
+            {orden.hora_objetivo ? ` · ${tarde ? 'se pasó de las' : 'para las'} ${horaEn12h(orden.hora_objetivo)}` : ''}
           </p>
         </div>
+        <p className="text-right shrink-0">
+          <span className="font-display text-5xl leading-none tabular-nums text-sa-green-ink">{item.armados}</span>
+          <span className="font-display text-2xl text-sa-green-ink/45"> de {item.moldes}</span>
+          <span className="block font-body text-base text-sa-green-deep font-semibold mt-0.5">
+            faltan {falta} {unidad}{falta === 1 ? '' : 's'}
+          </span>
+        </p>
       </div>
 
-      {/* En el monitor de la mesa, los cuatro en una fila. En un teléfono se
-          parten en dos filas: a 390 px una sola fila dejaba «+1», «+2» y «Ya»
-          sin la palabra que dice qué suman. */}
-      <div className="flex flex-wrap items-center gap-2 mt-4">
-        {[1, 2].map((n) => (
+      <div className="h-2.5 rounded-full bg-sa-green-ink/10 overflow-hidden mt-3">
+        <div className="h-full bg-sa-green transition-all" style={{ width: `${pct}%` }} />
+      </div>
+
+      <div className="grid grid-cols-4 gap-2 mt-3">
+        <button
+          disabled={ocupado}
+          onClick={() => marcar(1)}
+          className="h-16 rounded-sa-lg bg-sa-green text-sa-cream font-display text-2xl active:scale-95 transition-transform disabled:opacity-40"
+        >
+          Hice 1
+        </button>
+        {[2, 5, 10].map((d) => (
           <button
-            key={n}
+            key={d}
             disabled={ocupado}
-            onClick={() => onMarcar(item.armados + n)}
-            className="flex-1 min-w-[7.5rem] h-14 rounded-sa bg-sa-green text-sa-cream font-display text-lg active:scale-95 transition-transform disabled:opacity-50"
+            onClick={() => marcar(d)}
+            className="h-16 rounded-sa-lg border-2 border-sa-green/40 text-sa-green-deep font-display text-2xl active:scale-95 transition-transform disabled:opacity-40"
           >
-            +{n} {unidad}
-            {n === 1 ? '' : 's'}
+            +{d}
           </button>
         ))}
-        {/* "Ya está" evita tener que sumar a mano hasta llegar al numero
-            pedido, que es lo que se hace 9 de cada 10 veces. */}
+      </div>
+      <div className="flex items-center justify-between gap-3 mt-2">
         <button
-          disabled={ocupado || listo}
-          onClick={() => onMarcar(item.moldes)}
-          className="flex-[1.4] min-w-[9rem] h-14 rounded-sa bg-sa-green-deep text-sa-cream font-display text-lg active:scale-95 transition-transform disabled:opacity-30"
+          disabled={ocupado || falta === 0}
+          onClick={() => onMarcar(item, item.moldes)}
+          className="font-body text-base text-sa-green-deep underline decoration-dotted px-2 py-1 disabled:opacity-30"
         >
-          Ya está
+          Terminé {esPieza ? 'todas' : 'todos'}
         </button>
         <button
           disabled={ocupado || item.armados <= piso}
-          onClick={() => onMarcar(Math.max(piso, item.armados - 1))}
-          className="w-14 h-14 rounded-sa border-2 border-sa-green-ink/15 text-sa-green-ink/60 font-display text-2xl active:scale-95 transition-transform disabled:opacity-25"
-          title="Me pasé, quitar uno"
+          onClick={() => onMarcar(item, Math.max(piso, item.armados - 1))}
+          className="font-body text-sm text-sa-green-ink/55 underline decoration-dotted px-2 py-1 disabled:hidden"
         >
-          −
+          Me equivoqué, quitar 1
         </button>
       </div>
     </div>
   )
 }
 
-export function Tarjeta({
-  orden,
-  ocupado,
+/** Toda la mesa: las masas arriba y las tarjetas de lo que hay que producir. */
+export function Mesa({
+  ordenes,
+  masas,
   ahora = new Date(),
+  ocupado,
+  onMasas,
   onMarcar,
-  onApuntarMasas,
 }: {
-  orden: OrdenDeProduccion
-  ocupado: string | null
-  /** Contra qué reloj se mide la hora objetivo. Inyectable para poder mirarla. */
+  ordenes: OrdenDeProduccion[]
+  /** La cuenta única de masas (`null` = nadie la ha apuntado). */
+  masas: number | null
   ahora?: Date
-  onMarcar: (item: ItemDeProduccion, armados: number) => void
-  onApuntarMasas: (item: ItemDeProduccion, masas: number | null) => void
+  /** El id del renglón (o «Masa») que se está guardando. */
+  ocupado: string | null
+  onMasas: (masas: number | null) => void
+  onMarcar: (item: ItemDeProduccion, total: number) => void
 }) {
-  const total = orden.items.reduce((s, i) => s + i.moldes, 0)
-  const hecho = orden.items.reduce((s, i) => s + Math.min(i.armados, i.moldes), 0)
-  /**
-   * El resumen se dice por unidad, nunca sumado.
-   *
-   * Una orden con seis moldes de guayaba y veinte roscas decía «32 moldes», o
-   * sea contaba roscas en una unidad que no es la suya — el mismo defecto que
-   * ya había tenido el Horno con «3 moldes de 48 · 3 moldes» (§4). Son dos
-   * cuentas distintas y se escriben como dos cuentas distintas.
-   */
-  const resumen = (['molde', 'pieza'] as const)
-    .map((u) => {
-      const suyos = orden.items.filter((i) => i.unidad === u)
-      if (suyos.length === 0) return ''
-      const t = suyos.reduce((s, i) => s + i.moldes, 0)
-      const h = suyos.reduce((s, i) => s + Math.min(i.armados, i.moldes), 0)
-      return `${h} de ${t} ${u}${t === 1 ? '' : 's'}`
-    })
-    .filter(Boolean)
-    .join(' · ')
-  const pct = total > 0 ? Math.round((hecho / total) * 100) : 0
-
-  /**
-   * La hora a la que tiene que estar lista, y si ya se pasó.
-   *
-   * Solo se pasa lo que **falta**: una orden terminada a las 12:05 ya no es
-   * un problema, y pintarla en rojo el resto del día enseña a ignorar el
-   * rojo. Es la misma razón por la que las métricas de salud llevan ventana
-   * de tiempo (§4).
-   */
-  const minutos = minutosDeHora(orden.hora_objetivo)
-  const ahoraMin = ahora.getHours() * 60 + ahora.getMinutes()
-  const falta = total - hecho
-  const tarde = minutos !== null && falta > 0 && ahoraMin > minutos && diasHasta(orden.fecha, ahora) <= 0
+  const [verTerminados, setVerTerminados] = useState(false)
+  const pendientes = pendientesDeProducir(ordenes, ahora)
+  const terminados = terminadosDeHoy(ordenes, ahora)
 
   return (
-    <section className="bg-sa-cream-soft rounded-sa-lg p-5 shadow-sa">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 mb-1">
-        <p className="font-display text-2xl text-sa-green-ink whitespace-nowrap">Orden #{orden.folio}</p>
-        {/* La hora manda sobre el folio: es lo que decide qué se hace
-            primero. Lo que se pasó va en carmín profundo, que es el color de
-            la alarma de la casa — el acento rosa se ve despintado a un metro
-            (§4). */}
-        {orden.hora_objetivo && (
-          <p
-            className={[
-              'font-display text-xl leading-none shrink-0',
-              tarde
-                ? 'text-sa-cream bg-sa-green-deep rounded-full px-3 py-1'
-                : 'text-sa-green-ink',
-            ].join(' ')}
-          >
-            {tarde ? 'Se pasó de las ' : 'Para las '}
-            {horaEn12h(orden.hora_objetivo)}
+    <div className="h-full min-h-0 overflow-y-auto pr-1 space-y-3 max-w-5xl mx-auto">
+      <MasaDeLaMesa masas={masas} ocupado={ocupado === 'Masa'} onApuntar={onMasas} />
+
+      {pendientes.length === 0 ? (
+        <div className="text-center py-20">
+          <p className="font-display text-4xl text-sa-green-ink/70">Nada que producir por ahora</p>
+          <p className="font-body text-xl text-sa-green-ink/50 mt-2">
+            Cuando la caja o gerencia manden algo a hacer, aparece aquí.
           </p>
-        )}
-        <p className="font-mono text-xs uppercase tracking-wide text-sa-green-ink/50">
-          {resumen}
-        </p>
-      </div>
-      {orden.nota && (
-        <p className="font-body text-sm text-sa-green-ink/70 mb-2">{orden.nota}</p>
+        </div>
+      ) : (
+        pendientes.map(({ orden, item }) => (
+          <TarjetaDeProduccion
+            key={item.id}
+            pendiente={{ orden, item }}
+            ahora={ahora}
+            ocupado={ocupado === item.id}
+            onMarcar={onMarcar}
+          />
+        ))
       )}
 
-      {/* Una barra, no un porcentaje suelto: de lejos se ve cuanto falta. */}
-      <div className="h-2 rounded-full bg-sa-green-ink/10 overflow-hidden mb-4">
-        <div className="h-full bg-sa-green transition-all" style={{ width: `${pct}%` }} />
-      </div>
-
-      <div className="space-y-3">
-        {orden.items.map((i) => (
-          <Renglon
-            key={i.id}
-            item={i}
-            ocupado={ocupado === i.id}
-            onMarcar={(h) => onMarcar(i, h)}
-            onApuntarMasas={(m) => onApuntarMasas(i, m)}
-          />
-        ))}
-      </div>
-    </section>
+      {terminados.length > 0 && (
+        <div className="pt-2">
+          <button
+            onClick={() => setVerTerminados((v) => !v)}
+            className="w-full h-14 rounded-sa-lg border-2 border-dashed border-sa-green-ink/20 font-display text-xl text-sa-green-ink/55 hover:bg-white"
+          >
+            {verTerminados ? 'Esconder los terminados' : `Terminados hoy · ${terminados.length}`}
+          </button>
+          {verTerminados && (
+            <div className="space-y-2 mt-3">
+              {terminados.map(({ orden, item }) => {
+                const piso = 0
+                return (
+                  <div key={item.id} className="rounded-sa-lg border-2 border-sa-mint/30 bg-sa-mint/[0.05] p-4 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-display text-2xl text-sa-green-ink leading-tight">
+                        {item.sabor} <span className="text-sa-green-ink/45">· {tamanoDelItem(item)}</span>
+                      </p>
+                      <p className="font-body text-sm text-sa-mint font-semibold">✓ Terminado · {item.moldes} · orden #{orden.folio}</p>
+                    </div>
+                    <button
+                      disabled={ocupado === item.id || item.armados <= piso}
+                      onClick={() => onMarcar(item, Math.max(piso, item.armados - 1))}
+                      className="shrink-0 font-body text-sm text-sa-green-ink/55 underline decoration-dotted px-2 py-1 disabled:opacity-30"
+                    >
+                      Me equivoqué, quitar 1
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 
-/** Un día de la tabla de producción, con su rótulo ya escrito. */
-interface DiaDeOrdenes {
-  fecha: string
-  titulo: string
-  /** Se quedó en un día que ya pasó: es lo primero que duele. */
-  vencido: boolean
-  /** Es para hoy. Lo que la mesa tiene que hacer en este turno. */
-  hoy: boolean
-  ordenes: OrdenDeProduccion[]
-  /** Moldes que faltan por armar en todo el día. */
-  faltan: number
+/**
+ * La cabecera y el marco de la pantalla. Delgada a propósito (lo pidió la casa,
+ * 15/12): nombre de la estación, fecha y un reloj chico en la esquina. Las
+ * cuentas de «moldes hoy / en el horno» se quitaron; lo único que importa
+ * arriba es la masa, y esa vive en el cuerpo. Aparte para poder mirarla con
+ * datos de mentira.
+ */
+export function Pantalla({
+  empleado,
+  ahora,
+  error,
+  onSalir,
+  children,
+}: {
+  empleado: { nombre: string }
+  ahora: Date
+  error: string | null
+  onSalir: () => void
+  children: ReactNode
+}) {
+  const fechaCruda = ahora.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })
+  // Solo la primera letra en mayúscula: `capitalize` de CSS pondría «20 De
+  // Octubre». Debe leerse «Martes, 20 de octubre».
+  const fecha = fechaCruda.charAt(0).toUpperCase() + fechaCruda.slice(1)
+  const reloj = ahora.toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' })
+
+  return (
+    <div className="h-screen flex flex-col bg-sa-cream-paper text-sa-green-ink">
+      <header className="bg-sa-green-deep text-sa-cream px-4 md:px-8 py-3 flex items-center gap-x-5 gap-y-2 shrink-0">
+        <img src={`${import.meta.env.BASE_URL}logo-negativo.png`} alt="Hojaldras Lily" className="h-10 md:h-12 w-auto" />
+        <div className="flex-1 min-w-0">
+          <p className="font-mono text-xs uppercase tracking-[0.25em] text-sa-banana">Producción</p>
+          <h1 className="font-display text-2xl md:text-3xl leading-none mt-0.5">{fecha}</h1>
+        </div>
+        <div className="text-right">
+          <p className="font-mono text-[11px] uppercase tracking-wide text-sa-cream/60">Ahora</p>
+          <p className="font-display text-2xl md:text-3xl leading-none tabular-nums">{reloj}</p>
+        </div>
+        <button
+          onClick={onSalir}
+          className="shrink-0 font-mono text-xs uppercase tracking-wide bg-sa-cream/10 hover:bg-sa-cream/20 rounded-full px-4 py-2 transition-colors"
+        >
+          {empleado.nombre} · Salir
+        </button>
+      </header>
+      {error && (
+        <p className="mx-4 md:mx-8 mt-3 font-body text-lg bg-sa-strawberry/15 border-l-4 border-sa-strawberry rounded-sa px-4 py-3">{error}</p>
+      )}
+      <main className="flex-1 min-h-0 px-4 md:px-8 py-4">{children}</main>
+    </div>
+  )
 }
 
-/**
- * Las órdenes partidas por día, lo que se hace HOY primero.
- *
- * La casa lo pidió así: la mesa de producción trabaja **el día**, no una lista
- * corrida de todo lo que haya abierto. Una tabla de quince órdenes sin
- * separadores obliga a leer cada folio para saber cuáles son de hoy, que es
- * justo la pregunta que se hace al llegar.
- *
- * El orden es el del dolor, igual que en la cola de encargos: lo que se quedó
- * de días pasados va **arriba** —lleva esperando— , luego hoy, y después lo
- * que viene. No se ordena por folio ni por hora de captura: una orden del
- * viernes capturada el lunes sigue siendo del viernes.
- */
-export function ordenesPorDia(ordenes: OrdenDeProduccion[], hoy = new Date()): DiaDeOrdenes[] {
-  const dias = new Map<string, OrdenDeProduccion[]>()
-  for (const o of ordenes) {
-    const l = dias.get(o.fecha) ?? []
-    l.push(o)
-    dias.set(o.fecha, l)
-  }
-  return [...dias.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([fecha, lista]) => {
-      const d = diasHasta(fecha, hoy)
-      return {
-        fecha,
-        titulo: tituloDeFecha(fecha, hoy),
-        vencido: d < 0,
-        hoy: d === 0,
-        // Dentro del día, **por hora**, que es lo que decide qué se hace
-        // primero. Lo que no trae hora se va al final y ahí sí manda el
-        // folio: a un dato que no está dicho no se le inventa una hora.
-        ordenes: [...lista].sort((x, y) => {
-          const hx = minutosDeHora(x.hora_objetivo)
-          const hy = minutosDeHora(y.hora_objetivo)
-          if (hx === hy) return x.folio - y.folio
-          if (hx === null) return 1
-          if (hy === null) return -1
-          return hx - hy
-        }),
-        faltan: lista.reduce(
-          (s, o) => s + o.items.reduce((x, i) => x + Math.max(0, i.moldes - i.armados), 0),
-          0,
-        ),
-      }
-    })
-}
-
-/**
- * El rótulo del separador.
- *
- * «Hoy» y «Mañana» van delante porque es lo que se pregunta, pero el día y el
- * número van **siempre detrás**: a media mañana del día siguiente, un «Hoy» a
- * secas ya no dice de qué día hablaba la pantalla. Es la misma regla que
- * `tituloDelDia` en los encargos.
- */
-function tituloDeFecha(fecha: string, hoy: Date): string {
-  const dia = new Date(fecha + 'T12:00:00')
-  const largo = dia.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric' })
-  const conMayuscula = largo.charAt(0).toUpperCase() + largo.slice(1)
-  const d = diasHasta(fecha, hoy)
-  if (d === 0) return `Hoy · ${largo}`
-  if (d === 1) return `Mañana · ${largo}`
-  if (d < 0) return `Se quedó · ${largo}`
-  return conMayuscula
+/** La confirmación grande de abajo: «Jamón y Queso: van 3 de 6». */
+export function Hecho({ texto }: { texto: string }) {
+  return (
+    <div className="fixed left-1/2 -translate-x-1/2 bottom-8 z-40 bg-sa-mint text-white rounded-sa-lg shadow-sa px-8 py-4 flex items-center gap-4 max-w-[90vw]">
+      <span className="font-display text-4xl leading-none">✓</span>
+      <p className="font-display text-2xl leading-tight">{texto}</p>
+    </div>
+  )
 }

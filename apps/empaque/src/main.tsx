@@ -10,7 +10,9 @@ import { sb } from './lib/sb'
 // El timbre de "actualizar pantallas" del Admin. Aquí SÍ se puede recargar
 // sin pensarlo: lo que se marca como hecho ya quedó guardado en la base en
 // ese momento, no hay nada a medias que se pueda perder.
-escucharRecargas(sb, 'cocina', () => window.location.reload())
+// Responde a su nombre (botón de esta pantalla en Admin) y a «cocina»
+// (las tres estaciones juntas).
+escucharRecargas(sb, ['empaque', 'cocina'], () => window.location.reload())
 
 // Deja la app instalable (icono propio, a pantalla completa) y guarda su
 // casco para que abra aunque el internet esté intermitente.

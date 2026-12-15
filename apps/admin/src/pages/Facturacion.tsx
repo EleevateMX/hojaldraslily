@@ -7,8 +7,11 @@ import {
   type ResultadoTimbrado, type PeriodicidadGlobal, type DetalleFactura,
 } from '@lily/supabase'
 import { mxn, mensajeDeError } from '@lily/utils'
+import { periodoCobertura, type CoberturaPeriodo } from '@lily/supabase'
 import { PageHeader, Loading, ErrorMsg, OkMsg, Panel, Field, Chip, cx } from '../ui'
 import FacturacionCliente from './FacturacionCliente'
+import FacturacionDesglose from './FacturacionDesglose'
+import ResumenGlobalPeriodo from './ResumenGlobalPeriodo'
 
 /**
  * Admin → Facturación: la factura GLOBAL con ContaDigital (Isyconta), en tres
@@ -41,7 +44,7 @@ const soloDigitos = (s: string) => s.replaceAll('-', '')
 type SubModo = 'dia' | 'periodo' | 'manual'
 
 /** Opciones comunes de los tres timbrados: prefactura, descripción y detalle. */
-type OpcionesTimbrado = { soloGuardar?: boolean; comentario?: string; renglonUnico?: boolean }
+type OpcionesTimbrado = { soloGuardar?: boolean; comentario?: string; renglonUnico?: boolean; banco?: string }
 
 /**
  * Descripciones preescritas para el concepto del CFDI (panadería). Salen en un
@@ -89,11 +92,19 @@ function conceptoCFDI(descripcion: string, folio: number | null, desde: string, 
 }
 
 /** El FolioOriginal con el que la Edge Function identifica cada global. */
-function folioEsperado(sub: SubModo, fecha: string, desde: string, hasta: string): string {
+function folioEsperado(sub: SubModo, fecha: string, desde: string, hasta: string, banco?: string): string {
   if (sub === 'dia') return `GLOBAL-${soloDigitos(fecha)}`
-  if (sub === 'periodo') return `GLOBAL-${soloDigitos(desde)}-${soloDigitos(hasta)}`
+  if (sub === 'periodo') return `GLOBAL-${soloDigitos(desde)}-${soloDigitos(hasta)}${banco ? `-${banco.toUpperCase()}` : ''}`
   return `GLOBAL-MANUAL-${soloDigitos(desde)}-${soloDigitos(hasta)}`
 }
+
+/** Los tres bancos que se timbran por separado, en el orden de la casa. */
+const BANCOS = [
+  ['tarjeta', 'Terminal 1 · Banorte'],
+  ['inbursa', 'Terminal 2 · Inbursa'],
+  ['transferencia', 'Transferencia'],
+] as const
+type Banco = (typeof BANCOS)[number][0]
 
 function EstatusChip({ e }: { e: FacturaGlobal['estatus'] }) {
   if (e === 'timbrada') return <Chip tone="si">Timbrada</Chip>
@@ -281,25 +292,28 @@ function VistaFactura({
 
 export default function Facturacion({
   fuenteVentas = (f: string) => ventasDelDia(sb, f),
-  fuenteVentasPeriodo = (d: string, h: string) => ventasDelPeriodo(sb, d, h),
+  fuenteVentasPeriodo = (d: string, h: string, b?: string) => ventasDelPeriodo(sb, d, h, b),
   fuenteFacturas = (d: string, h: string) => facturasListar(sb, d, h),
   alTimbrar = (f: string, o?: OpcionesTimbrado) => timbrarGlobal(sb, f, o),
   alTimbrarPeriodo = (a: { desde: string; hasta: string; periodicidad?: PeriodicidadGlobal } & OpcionesTimbrado) => timbrarPeriodo(sb, a),
   alTimbrarManual = (a: { desde: string; hasta: string; total: number; periodicidad?: PeriodicidadGlobal } & OpcionesTimbrado) => timbrarManual(sb, a),
   alTimbrarPrefactura = (id: string) => timbrarPrefactura(sb, id),
   fuenteDetalle = (id: string) => detalleDeFactura(sb, id),
+  fuenteCobertura = (d: string, h: string) => periodoCobertura(sb, d, h),
 }: {
   fuenteVentas?: (fecha: string) => Promise<VentaDelDia[]>
-  fuenteVentasPeriodo?: (desde: string, hasta: string) => Promise<VentaDelPeriodo[]>
+  fuenteVentasPeriodo?: (desde: string, hasta: string, banco?: string) => Promise<VentaDelPeriodo[]>
   fuenteFacturas?: (desde: string, hasta: string) => Promise<FacturaGlobal[]>
   fuenteDetalle?: (id: string) => Promise<DetalleFactura>
+  fuenteCobertura?: (desde: string, hasta: string) => Promise<CoberturaPeriodo | null>
   alTimbrar?: (fecha: string, o?: OpcionesTimbrado) => Promise<ResultadoTimbrado>
   alTimbrarPeriodo?: (a: { desde: string; hasta: string; periodicidad?: PeriodicidadGlobal } & OpcionesTimbrado) => Promise<ResultadoTimbrado>
   alTimbrarManual?: (a: { desde: string; hasta: string; total: number; periodicidad?: PeriodicidadGlobal } & OpcionesTimbrado) => Promise<ResultadoTimbrado>
   alTimbrarPrefactura?: (id: string) => Promise<ResultadoTimbrado>
 } = {}) {
-  // Global (a público en general) o nominativa (a un cliente).
-  const [modo, setModo] = useState<'global' | 'cliente'>('global')
+  // Global (a público en general), nominativa (a un cliente) o el desglose
+  // informativo por método (para que contabilidad vea qué timbrar).
+  const [modo, setModo] = useState<'global' | 'cliente' | 'desglose'>('global')
   const [sub, setSub] = useState<SubModo>('dia')
 
   const [fecha, setFecha] = useState(hoyMerida)
@@ -313,10 +327,16 @@ export default function Facturacion({
   const [descripcion, setDescripcion] = useState('')
   // Cómo va el detalle en el CFDI: un solo renglón con el total (recomendado,
   // lo común) o un renglón por folio.
-  const [renglonUnico, setRenglonUnico] = useState(true)
+  // La casa pidió el global SIEMPRE desglosado (un renglón por folio).
+  const [renglonUnico, setRenglonUnico] = useState(false)
+  // Qué banco se timbra en 'periodo' (uno por banco: Banorte/Inbursa/Transferencia).
+  const [banco, setBanco] = useState<Banco>('tarjeta')
 
   const [ventas, setVentas] = useState<VentaDelDia[]>([])
   const [ventasPeriodo, setVentasPeriodo] = useState<VentaDelPeriodo[]>([])
+  // De qué nota a qué nota abarca lo que se va a facturar: la casa lo pidió
+  // para ver, al elegir las fechas, qué folios cubre el periodo.
+  const [cobertura, setCobertura] = useState<CoberturaPeriodo | null>(null)
   const [facturas, setFacturas] = useState<FacturaGlobal[]>([])
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -328,14 +348,18 @@ export default function Facturacion({
     setCargando(true); setError(null)
     try {
       const fac = fuenteFacturas(diasAtras(90), hoyMerida())
+      // La cobertura (de qué nota a qué nota abarca) se pide para el rango que
+      // se va a facturar: un día es (fecha, fecha); periodo y manual, (desde, hasta).
+      const cob = sub === 'dia' ? fuenteCobertura(fecha, fecha) : fuenteCobertura(desde, hasta)
       if (sub === 'dia') {
-        const [vs, fs] = await Promise.all([fuenteVentas(fecha), fac])
-        setVentas(vs); setFacturas(fs)
+        const [vs, fs, cb] = await Promise.all([fuenteVentas(fecha), fac, cob])
+        setVentas(vs); setFacturas(fs); setCobertura(cb)
       } else if (sub === 'periodo') {
-        const [vs, fs] = await Promise.all([fuenteVentasPeriodo(desde, hasta), fac])
-        setVentasPeriodo(vs); setFacturas(fs)
+        const [vs, fs, cb] = await Promise.all([fuenteVentasPeriodo(desde, hasta, banco), fac, cob])
+        setVentasPeriodo(vs); setFacturas(fs); setCobertura(cb)
       } else {
-        setFacturas(await fac)
+        const [fs, cb] = await Promise.all([fac, cob])
+        setFacturas(fs); setCobertura(cb)
       }
     } catch (e) {
       setError(mensajeDeError(e))
@@ -343,7 +367,7 @@ export default function Facturacion({
       setCargando(false)
     }
   }
-  useEffect(() => { void cargar() }, [sub, fecha, desde, hasta]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void cargar() }, [sub, fecha, desde, hasta, banco]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const totalDia = useMemo(() => ventas.reduce((s, v) => s + Number(v.total), 0), [ventas])
   const totalPeriodo = useMemo(() => ventasPeriodo.reduce((s, v) => s + Number(v.total), 0), [ventasPeriodo])
@@ -351,11 +375,12 @@ export default function Facturacion({
 
   const numFolios = sub === 'dia' ? ventas.length : sub === 'periodo' ? ventasPeriodo.length : null
   const totalMostrado = sub === 'dia' ? totalDia : sub === 'periodo' ? totalPeriodo : (montoNum || 0)
+  const bancoLabel = BANCOS.find(([b]) => b === banco)?.[1] ?? ''
 
   const yaTimbrada = useMemo(() => {
-    const fo = folioEsperado(sub, fecha, desde, hasta)
+    const fo = folioEsperado(sub, fecha, desde, hasta, sub === 'periodo' ? banco : undefined)
     return facturas.find((f) => f.folio_original === fo && f.estatus === 'timbrada') ?? null
-  }, [facturas, sub, fecha, desde, hasta])
+  }, [facturas, sub, fecha, desde, hasta, banco])
 
   const puedeTimbrar =
     sub === 'manual' ? montoNum > 0 && !!desde && !!hasta && hasta >= desde
@@ -369,7 +394,7 @@ export default function Facturacion({
       const o: OpcionesTimbrado = { soloGuardar, comentario, renglonUnico }
       let r: ResultadoTimbrado
       if (sub === 'dia') r = await alTimbrar(fecha, o)
-      else if (sub === 'periodo') r = await alTimbrarPeriodo({ desde, hasta, periodicidad, ...o })
+      else if (sub === 'periodo') r = await alTimbrarPeriodo({ desde, hasta, periodicidad, banco, ...o })
       else r = await alTimbrarManual({ desde, hasta, total: montoNum, periodicidad, ...o })
 
       if (r.ok && r.factura) {
@@ -449,6 +474,21 @@ export default function Facturacion({
 
   const periodoLabel = ([['04', 'Mensual'], ['03', 'Quincenal'], ['02', 'Semanal']] as const)
 
+  // Desde el desglose informativo: «timbrar este importe» de un método (p. ej.
+  // el efectivo del periodo) manda al «Monto manual» con el importe, las fechas
+  // y una descripción que dice de qué método es, todo ya puesto. Reusa el
+  // camino manual que ya existe —el único para declarar efectivo— sin tocar la
+  // global de tarjeta.
+  function timbrarComoManual(a: { desde: string; hasta: string; total: number; etiqueta: string }) {
+    setModo('global')
+    setSub('manual')
+    setDesde(a.desde)
+    setHasta(a.hasta)
+    setMontoManual(a.total.toFixed(2))
+    setDescripcion(`Ventas en ${a.etiqueta} del ${a.desde} al ${a.hasta}`)
+    setOk(null); setAviso(null); setError(null)
+  }
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -456,8 +496,8 @@ export default function Facturacion({
         subtitle="Factura global a público en general, o nominativa a un cliente (persona física o moral)."
       />
 
-      <div className="flex gap-2">
-        {([['global', 'Factura global'], ['cliente', 'Facturar a un cliente']] as const).map(([m, label]) => (
+      <div className="flex flex-wrap gap-2">
+        {([['global', 'Factura global'], ['cliente', 'Facturar a un cliente'], ['desglose', 'Desglose por método']] as const).map(([m, label]) => (
           <button
             key={m}
             onClick={() => setModo(m)}
@@ -469,7 +509,9 @@ export default function Facturacion({
         ))}
       </div>
 
-      {modo === 'cliente' ? <FacturacionCliente /> : (
+      {modo === 'desglose' ? (
+        <FacturacionDesglose alTimbrarManual={timbrarComoManual} />
+      ) : modo === 'cliente' ? <FacturacionCliente /> : (
       <>
       {/* Sub-switch: por día, por periodo o monto manual */}
       <div className="flex flex-wrap gap-2">
@@ -543,6 +585,26 @@ export default function Facturacion({
           )}
         </div>
 
+        {/* De qué nota a qué nota abarca lo que se va a timbrar. La casa lo
+            pidió: al elegir las fechas, saber qué folios cubre el periodo.
+            Cuenta TODAS las notas del rango (no solo las de tarjeta), para que
+            la contadora vea el alcance completo del periodo. */}
+        {cobertura && cobertura.primera_nota != null ? (
+          <p className="mt-3 text-sm text-sa-green-ink">
+            Abarca de la nota <b>#{cobertura.primera_nota}</b> a la <b>#{cobertura.ultima_nota}</b>
+            {' '}· {cobertura.notas} nota{cobertura.notas === 1 ? '' : 's'} · {mxn(cobertura.total)} en total
+            {(cobertura.ya_amparadas > 0 || cobertura.ya_nominadas > 0) && (
+              <span className={`${cx.muted}`}>
+                {' '}({cobertura.ya_amparadas > 0 && `${cobertura.ya_amparadas} ya en una global`}
+                {cobertura.ya_amparadas > 0 && cobertura.ya_nominadas > 0 && ', '}
+                {cobertura.ya_nominadas > 0 && `${cobertura.ya_nominadas} ya a un cliente`})
+              </span>
+            )}
+          </p>
+        ) : !cargando && (
+          <p className={`mt-3 text-sm ${cx.muted}`}>No hay notas en ese periodo.</p>
+        )}
+
         {/* Descripción editable: la contadora puede moverla. Vacía = 'Folio N'
             de siempre; con texto, se antepone al folio en el CFDI. */}
         <div className="mt-4">
@@ -595,15 +657,43 @@ export default function Facturacion({
           )}
         </div>
 
+        {sub === 'periodo' && (
+          <div className="mt-5 space-y-4">
+            {/* Un timbre por banco: la casa factura la global separada por
+                terminal (Banorte / Inbursa) y por transferencia. El banco
+                elegido manda el importe que se va a timbrar. */}
+            <div>
+              <p className={`${cx.label} mb-2`}>Banco a timbrar — uno por banco</p>
+              <div className="flex flex-wrap gap-2">
+                {BANCOS.map(([b, label]) => (
+                  <button
+                    key={b}
+                    type="button"
+                    onClick={() => setBanco(b)}
+                    aria-pressed={banco === b}
+                    className={`rounded-sa px-3 py-1.5 text-sm ${banco === b ? 'bg-sa-green text-sa-cream-paper' : 'bg-sa-cream-soft text-sa-green-ink'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className={`mt-2 text-sm ${cx.muted}`}>
+                Vas a timbrar la global de <b className="text-sa-green-ink">{bancoLabel}</b>: <b className="text-sa-green-ink">{mxn(totalMostrado)}</b> en {numFolios ?? 0} folio{numFolios === 1 ? '' : 's'}.
+              </p>
+            </div>
+            <ResumenGlobalPeriodo desde={desde} hasta={hasta} bancoActivo={banco} onCambio={() => void cargar()} />
+          </div>
+        )}
+
         <div className="mt-5 flex flex-wrap items-center gap-6">
           {numFolios !== null && (
             <div>
-              <p className={cx.label}>Folios del periodo</p>
+              <p className={cx.label}>{sub === 'periodo' ? `Folios de ${bancoLabel}` : 'Folios del periodo'}</p>
               <p className="font-display text-2xl text-sa-green-ink">{numFolios}</p>
             </div>
           )}
           <div>
-            <p className={cx.label}>Total a facturar</p>
+            <p className={cx.label}>{sub === 'periodo' ? `Timbrado de ${bancoLabel}` : 'Total a facturar'}</p>
             <p className="font-display text-2xl text-sa-green-ink">{mxn(totalMostrado)}</p>
           </div>
           <div className="ml-auto">
@@ -629,7 +719,7 @@ export default function Facturacion({
                   disabled={timbrando || !puedeTimbrar}
                   onClick={() => void timbrar(false)}
                 >
-                  {timbrando ? 'Timbrando…' : sub === 'manual' ? 'Timbrar monto manual' : 'Timbrar factura global'}
+                  {timbrando ? 'Timbrando…' : sub === 'manual' ? 'Timbrar monto manual' : sub === 'periodo' ? `Timbrar global de ${bancoLabel}` : 'Timbrar factura global'}
                 </button>
               </div>
             )}

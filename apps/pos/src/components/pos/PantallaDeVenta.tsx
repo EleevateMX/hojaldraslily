@@ -177,7 +177,7 @@ export function PantallaDeVenta({
 
         {/* El ticket al lado, en PC y tableta acostada. */}
         <div className="hidden lg:flex w-96 flex-shrink-0 flex-col bg-white rounded-sa shadow-sa-sm overflow-hidden">
-          <OrdenPanel onCobrar={() => onIr('/cobro')} productos={productos} />
+          <OrdenPanel onCobrar={() => onIr('/cobro')} />
         </div>
       </div>
 
@@ -214,7 +214,6 @@ export function PantallaDeVenta({
             <div className="flex-1 min-h-0 flex flex-col">
               <OrdenPanel
                 onCobrar={() => { setTicketAbierto(false); onIr('/cobro') }}
-                productos={productos}
               />
             </div>
           </div>

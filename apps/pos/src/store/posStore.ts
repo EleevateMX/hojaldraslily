@@ -98,8 +98,20 @@ interface PosStore {
    * el cajero rearma el ticket y al cobrar se cobra solo la diferencia contra
    * `credito` (lo que ya había pagado). `autorizadoPor` es el gerente del PIN.
    */
-  modificacion: { ordenVieja: string; folioVieja: number; credito: number; autorizadoPor: string } | null
-  setModificacion: (m: { ordenVieja: string; folioVieja: number; credito: number; autorizadoPor: string } | null) => void
+  // `encargoId` va cuando lo que se modifica es la venta de un ENCARGO: al
+  // cobrar la nueva, el servidor re-liga el encargo a ella y actualiza sus
+  // items. Ausente = modificación normal de mostrador (Historial).
+  modificacion: { ordenVieja: string; folioVieja: number; credito: number; autorizadoPor: string; encargoId?: string } | null
+  setModificacion: (m: { ordenVieja: string; folioVieja: number; credito: number; autorizadoPor: string; encargoId?: string } | null) => void
+
+  /**
+   * Nombre opcional para el ticket de mostrador —«¿a nombre de quién?»—, para
+   * gritarlo cuando esté listo. NO es un cliente de lealtad ni un encargo:
+   * viaja solo como `nombre_cliente` de la orden. En un encargo no se usa (ahí
+   * el nombre es el del encargo).
+   */
+  nombreCliente: string
+  setNombreCliente: (n: string) => void
 
   /**
    * Mete un producto al ticket. `cuantos` existe para las piezas sueltas:
@@ -141,6 +153,7 @@ export const usePosStore = create<PosStore>((set, get) => ({
       corte: null,
       items: [],
       descuentoManual: null,
+      nombreCliente: '',
       encargo: null,
       modificacion: null,
     }),
@@ -213,6 +226,9 @@ export const usePosStore = create<PosStore>((set, get) => ({
 
   setDescuentoManual: (descuentoManual) => set({ descuentoManual }),
 
+  nombreCliente: '',
+  setNombreCliente: (nombreCliente) => set({ nombreCliente }),
+
   limpiarOrden: () =>
     // El canal vuelve a mostrador a proposito: dejarlo en Rappi despues de
     // cobrar le cobraria el precio de plataforma al siguiente cliente que
@@ -221,6 +237,7 @@ export const usePosStore = create<PosStore>((set, get) => ({
       canal: 'pos',
       items: [],
       descuentoManual: null,
+      nombreCliente: '',
       // El encargo se suelta con el ticket. Dejarlo pegado le cobraría el
       // encargo de alguien más al siguiente cliente del mostrador, que es el
       // mismo daño que dejar el canal en Rappi.

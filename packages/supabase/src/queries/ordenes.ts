@@ -214,6 +214,9 @@ export async function cobrarModificacion(
   autorizadoPor: string,
   canal: 'pos' | 'rappi' = 'pos',
   descuento = 0,
+  // Cuando la venta modificada es la de un encargo: el servidor re-liga el
+  // encargo a la orden nueva y actualiza sus items.
+  encargoId?: string,
 ): Promise<ResultadoModificacion> {
   const filas = await rpc<ResultadoModificacion[]>(sb, 'fn_cobrar_modificacion', {
     p_orden_vieja: ordenVieja,
@@ -222,6 +225,7 @@ export async function cobrarModificacion(
     p_autorizado_por: autorizadoPor,
     p_canal: canal,
     p_descuento: descuento,
+    p_encargo_id: encargoId ?? undefined,
   })
   return filas[0]
 }
@@ -229,6 +233,27 @@ export async function cobrarModificacion(
 /** Lo vendido (y lo cancelado) del turno, de lo más reciente a lo más viejo. */
 export async function ventasDelTurno(sb: ClienteLily, corteId: string): Promise<VentaDelTurno[]> {
   return (await rpc<VentaDelTurno[] | null>(sb, 'fn_ventas_del_turno', { p_corte_id: corteId })) ?? []
+}
+
+/**
+ * TODAS las ventas por rango de fecha (en Mérida), no solo el turno abierto.
+ * De solo lectura: cancelar/modificar sigue siendo cosa del turno actual. Para
+ * que la caja pueda consultar las ventas de días anteriores aunque el turno de
+ * hoy esté vacío. Fechas en 'YYYY-MM-DD' o null para sin tope.
+ */
+export async function ventasHistorial(
+  sb: ClienteLily,
+  desde: string | null = null,
+  hasta: string | null = null,
+  limite = 500,
+): Promise<VentaDelTurno[]> {
+  return (
+    (await rpc<VentaDelTurno[] | null>(sb, 'fn_ventas_historial', {
+      p_desde: desde,
+      p_hasta: hasta,
+      p_limite: limite,
+    })) ?? []
+  )
 }
 
 /**

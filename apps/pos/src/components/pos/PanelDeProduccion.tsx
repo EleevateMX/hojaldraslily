@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  hornoEnVivo,
-  relojDelHorno,
+  listarOrdenesDeProduccion,
   listarExistenciasPorMolde,
   listarEncargos,
   suscribirProduccion,
   mandarAProducir,
   minutosDeHora,
   horaEn12h,
+  diasHasta,
   MOLDES,
-  type HornoEnVivo,
   type Molde,
   type ExistenciaPorMolde,
   type Encargo,
+  type OrdenDeProduccion,
+  type ItemDeProduccion,
 } from '@lily/supabase'
 import { mensajeDeError, urlDeFoto, enMoldes, mxn } from '@lily/utils'
 import { usePosStore } from '@/store/posStore'
@@ -26,9 +27,10 @@ import { sb } from '../../lib/sb'
  * **las tres cosas que están pasando atrás** sin levantarse ni abrir otra
  * pantalla:
  *
- *   1. El HORNO   — qué se está horneando y a qué hora sale
- *   2. PRODUCCIÓN — qué están armando los panaderos y qué falta
- *   3. ENCARGOS   — quién pasa hoy y si su caja ya está lista
+ *   1. LO QUE SE HACE — qué está armando Producción y para cuándo (desde el
+ *      rediseño del 15/12 ya no hay «horno»: el pan entra al inventario al
+ *      armarse, así que esto reemplazó al viejo «En el horno»)
+ *   2. ENCARGOS   — quién pasa hoy y si su caja ya está lista
  *
  * Y lo que se decide con eso: qué queda de cada sabor, y mandar a hacer más.
  *
@@ -59,6 +61,20 @@ import { sb } from '../../lib/sb'
  * el número después.
  */
 const REFRESCO_MS = 10000
+
+/**
+ * Los panes POR PIEZA que la caja puede mandar a producir: pastelitos y
+ * bolitas, que se hornean al pedido y no salen de un molde. La casa pidió
+ * (15/12) poder mandarlos desde aquí, hasta abajo, con la cantidad TECLEADA.
+ * El nombre es el del producto en el catálogo, para que Producción y Empaque
+ * lo empaten por sabor.
+ */
+const PIEZAS_A_PRODUCIR = [
+  'Pastelitos de Jamón y Queso',
+  'Pastelitos de Lomo',
+  'Pastelitos solo queso',
+  'Bolitas de Queso Philadelphia',
+] as const
 
 /** ¿Este encargo es de los que se entregan hoy (o ya se pasaron)? */
 function esDeHoy(e: Encargo): boolean {
@@ -157,7 +173,11 @@ function Queda({ e, base }: { e: ExistenciaPorMolde; base: string }) {
 
 export function PanelDeProduccion() {
   const navigate = useNavigate()
-  const [datos, setDatos] = useState<HornoEnVivo | null>(null)
+  // Las órdenes de producción: lo que se está haciendo. Desde el rediseño del
+  // 15/12 ya no hay «horno» que sostenga tandas (el inventario sube al armar),
+  // así que la caja muestra qué se está haciendo y para cuándo, no qué hay en
+  // el horno.
+  const [ordenes, setOrdenes] = useState<OrdenDeProduccion[]>([])
   const [sabores, setSabores] = useState<ExistenciaPorMolde[]>([])
   const [encargos, setEncargos] = useState<Encargo[]>([])
   const [abierto, setAbierto] = useState(false)
@@ -169,6 +189,9 @@ export function PanelDeProduccion() {
   const esGerencia = ['administrador', 'gerente'].includes(empleado?.rol ?? '')
   const [pedido, setPedido] = useState<Record<string, number>>({})
   const [molde, setMolde] = useState<Molde>(48)
+  // Lo que se pide POR PIEZA (pastelitos y bolitas): no sale de un molde, se
+  // hornea al pedido, y la casa pidió teclear la cantidad (no picar «+»).
+  const [pedidoPiezas, setPedidoPiezas] = useState<Record<string, number>>({})
   const [mandando, setMandando] = useState(false)
 
   const base = import.meta.env.BASE_URL
@@ -181,11 +204,11 @@ export function PanelDeProduccion() {
    * cobrar aunque esto falle — un error aquí no es su problema.
    */
   const cargarResumen = useCallback(async () => {
-    const [h, e] = await Promise.all([
-      hornoEnVivo(sb).catch(() => null),
+    const [o, e] = await Promise.all([
+      listarOrdenesDeProduccion(sb, false).catch(() => [] as OrdenDeProduccion[]),
       listarEncargos(sb).catch(() => [] as Encargo[]),
     ])
-    setDatos(h)
+    setOrdenes(o)
     setEncargos(e)
   }, [])
 
@@ -230,6 +253,13 @@ export function PanelDeProduccion() {
     }
   }, [abierto, cargarSabores])
 
+  // Un tic lento siempre encendido, para que el titular del botón («se pasó de
+  // su hora») no se quede viejo con el cajón cerrado.
+  useEffect(() => {
+    const t = setInterval(() => setAhora(new Date()), 30000)
+    return () => clearInterval(t)
+  }, [])
+
   const { deHoy, sinEmpacar, listos } = useMemo(() => {
     const hoy = encargos.filter(esDeHoy).sort(porHora)
     return {
@@ -239,21 +269,65 @@ export function PanelDeProduccion() {
     }
   }, [encargos])
 
+  // Lo que se está haciendo: renglones de hoy que Producción todavía no termina
+  // (van menos de lo pedido). Reemplaza al viejo «qué hay en el horno»: con el
+  // flujo nuevo el pan entra al inventario al armarse, no al salir del horno.
+  const enProceso = useMemo(() => {
+    const ahoraMin = ahora.getHours() * 60 + ahora.getMinutes()
+    const lista: { orden: OrdenDeProduccion; item: ItemDeProduccion }[] = []
+    for (const o of ordenes) {
+      if (o.estado === 'cancelada' || diasHasta(o.fecha, ahora) > 0) continue
+      for (const item of o.items) {
+        if ((item.unidad === 'molde' || item.unidad === 'pieza') && item.armados < item.moldes) {
+          lista.push({ orden: o, item })
+        }
+      }
+    }
+    const rango = (x: { orden: OrdenDeProduccion }): [number, number] => {
+      const min = minutosDeHora(x.orden.hora_objetivo)
+      return [min !== null && ahoraMin > min ? 0 : 1, min ?? 9999]
+    }
+    return lista.sort((a, b) => {
+      const ra = rango(a), rb = rango(b)
+      return ra[0] - rb[0] || ra[1] - rb[1] || a.item.sabor.localeCompare(b.item.sabor, 'es')
+    })
+  }, [ordenes, ahora])
+
+  // Cuántos renglones en proceso ya se pasaron de su hora: es lo más urgente.
+  const tardeProd = useMemo(() => {
+    const ahoraMin = ahora.getHours() * 60 + ahora.getMinutes()
+    return enProceso.filter(({ orden }) => {
+      const min = minutosDeHora(orden.hora_objetivo)
+      return min !== null && ahoraMin > min
+    }).length
+  }, [enProceso, ahora])
+
   const aMandar = useMemo(() => Object.values(pedido).reduce((s, n) => s + n, 0), [pedido])
+  const aMandarPiezas = useMemo(
+    () => Object.values(pedidoPiezas).reduce((s, n) => s + n, 0),
+    [pedidoPiezas],
+  )
 
   async function mandar() {
-    const items = Object.entries(pedido)
+    const moldesItems = Object.entries(pedido)
       .filter(([, n]) => n > 0)
       .map(([sabor, moldes]) => ({ sabor, moldes, molde }))
+    // Las piezas van con `unidad: 'pieza'` y sin molde: así Producción las pide
+    // en piezas y no inventa cuadros que no existen.
+    const piezasItems = Object.entries(pedidoPiezas)
+      .filter(([, n]) => n > 0)
+      .map(([sabor, moldes]) => ({ sabor, moldes, unidad: 'pieza' as const }))
+    const items = [...moldesItems, ...piezasItems]
     if (items.length === 0) return
     setMandando(true)
     try {
       await mandarAProducir(sb, items)
-      setAviso(
-        `Mandados a hacer ${aMandar} molde${aMandar === 1 ? '' : 's'} de ${molde}` +
-          ` (${aMandar * molde} cuadros). Ya salió en la pantalla de Producción.`,
-      )
+      const partes: string[] = []
+      if (aMandar > 0) partes.push(`${aMandar} molde${aMandar === 1 ? '' : 's'} de ${molde} (${aMandar * molde} cuadros)`)
+      if (aMandarPiezas > 0) partes.push(`${aMandarPiezas} pieza${aMandarPiezas === 1 ? '' : 's'} (pastelitos/bolitas)`)
+      setAviso(`Mandados a hacer ${partes.join(' y ')}. Ya salió en la pantalla de Producción.`)
       setPedido({})
+      setPedidoPiezas({})
       setError(null)
       await cargarResumen()
     } catch (e) {
@@ -263,23 +337,22 @@ export function PanelDeProduccion() {
     }
   }
 
-  const r = datos?.resumen
-  const enHorno = r?.en_horno ?? 0
-  const tarde = r?.tarde ?? 0
+  const tarde = tardeProd
 
   /**
    * Lo que dice el botón.
    *
-   * Una sola cosa, la más urgente, y en el orden en que duele: el pan que se
-   * está quemando primero, después un encargo de hoy que nadie ha empacado.
-   * Si el botón dijera las tres cifras siempre, nadie leería ninguna.
+   * Una sola cosa, la más urgente, y en el orden en que duele: lo que se pasó
+   * de su hora primero, después un encargo de hoy sin empacar, y si no, lo que
+   * se está haciendo. Si el botón dijera las tres cifras siempre, nadie leería
+   * ninguna.
    */
   const etiqueta = tarde > 0
     ? `${tarde} se pasó de su hora`
     : sinEmpacar.length > 0
       ? `${sinEmpacar.length} encargo${sinEmpacar.length === 1 ? '' : 's'} por empacar`
-      : enHorno > 0
-        ? `${enHorno} en el horno`
+      : enProceso.length > 0
+        ? `${enProceso.length} haciéndose`
         : null
 
   return (
@@ -322,92 +395,53 @@ export function PanelDeProduccion() {
               </div>
             )}
 
-            {/* ── 1. EL HORNO ── «¿a qué hora salen?» */}
+            {/* ── 1. LO QUE SE ESTÁ HACIENDO ── «¿qué viene y para cuándo?».
+                 Reemplaza al viejo «En el horno»: con el flujo nuevo (15/12) el
+                 pan entra al inventario al armarse, así que la caja ve qué está
+                 haciendo Producción y para cuándo, no qué hay en el horno. */}
             <Bloque
-              titulo="En el horno"
-              cuenta={enHorno > 0 ? `${enHorno} molde${enHorno === 1 ? '' : 's'}` : undefined}
+              titulo="Lo que se está haciendo"
+              cuenta={enProceso.length > 0 ? `${enProceso.length}` : undefined}
             >
-              {!datos || datos.adentro.length === 0 ? (
-                <p className="font-body text-sm text-sa-green-ink/50">
-                  {/* «Nada en el horno» quiere decir cosas muy distintas. */}
-                  {(r?.esperando ?? 0) > 0
-                    ? `Nada adentro: hay ${r?.esperando} molde${r?.esperando === 1 ? '' : 's'} armado${r?.esperando === 1 ? '' : 's'} esperando turno.`
-                    : (r?.sin_armar ?? 0) > 0
-                      ? `Nada adentro: faltan ${r?.sin_armar} molde${r?.sin_armar === 1 ? '' : 's'} por armar en producción.`
-                      : 'Nada horneándose ahorita.'}
-                </p>
+              {enProceso.length === 0 ? (
+                <p className="font-body text-sm text-sa-green-ink/50">Nada en producción ahorita.</p>
               ) : (
-                datos.adentro.map((i) => {
-                  const reloj = relojDelHorno(i.listo_en, ahora)
-                  const foto = urlDeFoto(i.imagen_url, base)
+                enProceso.map(({ orden, item }) => {
+                  const foto = urlDeFoto(item.imagen_url, base)
+                  const min = minutosDeHora(orden.hora_objetivo)
+                  const ahoraMin = ahora.getHours() * 60 + ahora.getMinutes()
+                  const tardeItem = min !== null && ahoraMin > min
+                  const tam = item.unidad === 'pieza' ? 'pieza' : `molde de ${item.molde}`
                   return (
                     <div
-                      key={i.item_id}
+                      key={item.id}
                       className="flex items-center gap-3 py-1.5 border-b border-sa-green-ink/5 last:border-0"
                     >
                       {foto && <img src={foto} alt="" className="w-9 h-9 object-contain shrink-0" />}
                       <div className="min-w-0 flex-1">
                         <p className="font-body text-sa-green-ink leading-tight truncate">
-                          {i.sabor}
+                          {item.sabor}
+                          <span className="text-sa-green-ink/45"> · {tam}</span>
                         </p>
                         <p className="font-mono text-[10px] uppercase tracking-wide text-sa-green-ink/45">
-                          {i.moldes} molde{i.moldes === 1 ? '' : 's'} de {i.molde}
+                          van {item.armados} de {item.moldes}
                         </p>
                       </div>
-                      <p
-                        className={[
-                          'font-mono text-sm shrink-0',
-                          reloj.tarde ? 'text-sa-green font-semibold' : 'text-sa-green-ink/60',
-                        ].join(' ')}
-                      >
-                        {reloj.texto}
-                      </p>
+                      {orden.hora_objetivo && (
+                        <p
+                          className={[
+                            'font-mono text-sm shrink-0 text-right',
+                            tardeItem ? 'text-sa-green font-semibold' : 'text-sa-green-ink/60',
+                          ].join(' ')}
+                        >
+                          {tardeItem ? 'se pasó' : horaEn12h(orden.hora_objetivo)}
+                        </p>
+                      )}
                     </div>
                   )
                 })
               )}
             </Bloque>
-
-            {/* ── 2. PRODUCCIÓN ── qué están armando los panaderos */}
-            {((r?.esperando ?? 0) > 0 || (r?.sin_armar ?? 0) > 0) && (
-              <Bloque
-                titulo="Producción"
-                cuenta={`${(r?.esperando ?? 0) + (r?.sin_armar ?? 0)} moldes`}
-              >
-                {datos?.esperando.map((i) => (
-                  <div
-                    key={i.item_id}
-                    className="flex items-center gap-3 py-1.5 border-b border-sa-green-ink/5 last:border-0"
-                  >
-                    <span className="font-display text-lg text-sa-green-ink w-8 shrink-0 tabular-nums">
-                      {i.moldes}
-                    </span>
-                    <p className="font-body text-sm text-sa-green-ink flex-1 min-w-0 truncate">
-                      {i.sabor}
-                    </p>
-                    <span className="font-mono text-[10px] uppercase tracking-wide text-sa-banana shrink-0">
-                      listo para entrar
-                    </span>
-                  </div>
-                ))}
-                {datos?.sin_armar.map((i) => (
-                  <div
-                    key={i.item_id}
-                    className="flex items-center gap-3 py-1.5 border-b border-sa-green-ink/5 last:border-0"
-                  >
-                    <span className="font-display text-lg text-sa-green-ink/60 w-8 shrink-0 tabular-nums">
-                      {i.moldes}
-                    </span>
-                    <p className="font-body text-sm text-sa-green-ink/70 flex-1 min-w-0 truncate">
-                      {i.sabor}
-                    </p>
-                    <span className="font-mono text-[10px] uppercase tracking-wide text-sa-green-ink/40 shrink-0">
-                      lo están armando
-                    </span>
-                  </div>
-                ))}
-              </Bloque>
-            )}
 
             {/* ── 3. ENCARGOS ── lo primero del negocio */}
             <Bloque
@@ -465,9 +499,12 @@ export function PanelDeProduccion() {
 
             {/* ── 5. MANDAR A HACER ── solo gerencia: un cajero no decide qué
                 se hornea. Va al final porque es lo que menos veces se hace. */}
-            {esGerencia && sabores.length > 0 && (
+            {esGerencia && (
               <section className="px-4 py-4 border-t border-sa-green-ink/10 bg-sa-cream-soft/50">
                 <p className="font-display text-lg text-sa-green-ink mb-1">Mandar a hacer</p>
+
+                {sabores.length > 0 && (
+                  <>
                 <p className="font-body text-xs text-sa-green-ink/55 mb-3">
                   Se pide en moldes. El tamaño de los paquetes se decide
                   después, conforme se vendan.
@@ -530,10 +567,43 @@ export function PanelDeProduccion() {
                     {aMandar > 0 ? `${aMandar} × ${molde} = ${aMandar * molde} cuadros` : ''}
                   </span>
                 </div>
+                  </>
+                )}
+
+                {/* Pastelitos y bolitas: se hornean al pedido, no salen de un
+                    molde, y se piden por PIEZA con la cantidad tecleada. Van
+                    hasta abajo, como pidió la casa. */}
+                <div className={sabores.length > 0 ? 'mt-4 pt-3 border-t border-sa-green-ink/10' : ''}>
+                  <p className="font-body text-xs text-sa-green-ink/55 mb-2">
+                    Pastelitos y bolitas · se piden por pieza (teclea cuántas)
+                  </p>
+                  {PIEZAS_A_PRODUCIR.map((sabor) => {
+                    const n = pedidoPiezas[sabor] ?? 0
+                    return (
+                      <div key={sabor} className="flex items-center gap-2 py-1.5">
+                        <p className="font-body text-sm text-sa-green-ink flex-1 min-w-0 truncate">{sabor}</p>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          value={n > 0 ? n : ''}
+                          onChange={(ev) => {
+                            const v = Math.max(0, Math.floor(Number(ev.target.value) || 0))
+                            setPedidoPiezas((p) => ({ ...p, [sabor]: v }))
+                          }}
+                          placeholder="0"
+                          className="w-20 h-9 rounded-sa border border-sa-green-ink/20 text-center font-mono text-sm tabular-nums shrink-0"
+                          aria-label={`Cuántas piezas de ${sabor}`}
+                        />
+                        <span className="font-mono text-[10px] uppercase tracking-wide text-sa-green-ink/45 w-9 shrink-0">pzas</span>
+                      </div>
+                    )
+                  })}
+                </div>
 
                 <button
                   onClick={() => void mandar()}
-                  disabled={mandando || aMandar === 0}
+                  disabled={mandando || (aMandar === 0 && aMandarPiezas === 0)}
                   className="w-full mt-3 h-12 rounded-sa-lg bg-sa-green text-sa-cream font-display text-lg disabled:opacity-40 active:scale-95 transition-all"
                 >
                   {mandando ? 'Mandando…' : 'Mandar a producción'}

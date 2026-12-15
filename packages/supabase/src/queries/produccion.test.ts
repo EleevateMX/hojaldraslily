@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import {
   faltaPara,
   precioEnCanal,
@@ -8,8 +8,10 @@ import {
   loQueHayQueEmpacar,
   encargosPorDia,
   encargosPorHora,
+  suscribirProduccion,
   type Encargo,
 } from './produccion'
+import type { ClienteLily } from '../client'
 
 describe('faltaPara', () => {
   const ahora = new Date('2026-08-27T10:00:00Z')
@@ -205,11 +207,13 @@ describe('encargosPorDia', () => {
     expect(dias.map((d) => d.fecha)).toEqual(['2026-10-20', '2026-10-21', '2026-10-22'])
   })
 
-  it('rotula con el día y el número, que es lo que pidió la casa', () => {
+  it('rotula con el día, el número y el MES, que es lo que pidió la casa', () => {
     const dias = encargosPorDia([enc(1, '2026-10-20'), enc(2, '2026-10-21'), enc(3, '2026-10-22')], hoy)
-    expect(dias[0].titulo).toBe('Hoy · martes 20')
-    expect(dias[1].titulo).toBe('Mañana · miércoles 21')
-    expect(dias[2].titulo).toBe('Jueves 22')
+    // El mes va siempre: «jueves 22» a secas se confunde entre meses cuando
+    // el encargo es para dentro de varias semanas (dic contra ene).
+    expect(dias[0].titulo).toBe('Hoy · martes 20 de octubre')
+    expect(dias[1].titulo).toBe('Mañana · miércoles 21 de octubre')
+    expect(dias[2].titulo).toBe('Jueves 22 de octubre')
   })
 
   it('lo que se pasó de su día queda marcado', () => {
@@ -283,5 +287,78 @@ describe('encargosPorDia con horas', () => {
     expect(dias[0].encargos.map((x) => x.folio)).toEqual([2, 1])
     expect(dias[0].horas.flatMap((h) => h.encargos.map((x) => x.folio))).toEqual([2, 1])
     expect(dias[0].horas.map((h) => h.titulo)).toEqual(['9:00 a.m.', '6:00 p.m.'])
+  })
+})
+
+/**
+ * El bug que dejaba el Admin en blanco al abrir Producción (14/12/26).
+ *
+ * `ElHorno` y `LaMesa` se suscriben los dos en la misma pantalla. Con un
+ * canal de nombre fijo, el segundo reusaba el canal YA suscrito del primero y
+ * al volver a `.on('postgres_changes', …)` Supabase tiraba «cannot add
+ * postgres_changes callbacks after subscribe()», que no se atrapa y deja la
+ * pantalla en blanco. Cada suscripción tiene que usar su propio canal.
+ */
+describe('suscribirProduccion: dos en la misma pantalla no se pisan', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  /** Un `sb` de pega que imita a Supabase: reusa el canal por nombre y revienta
+   *  si le agregas un `.on()` cuando ya está suscrito. */
+  function fakeSb() {
+    const porTopico = new Map<string, { suscrito: boolean }>()
+    const creados: string[] = []
+    const sb = {
+      channel(topico: string) {
+        let c = porTopico.get(topico)
+        if (!c) {
+          creados.push(topico)
+          c = { suscrito: false }
+          porTopico.set(topico, c)
+        }
+        const canal = {
+          on() {
+            if (c!.suscrito)
+              throw new Error(
+                'cannot add `postgres_changes` callbacks for realtime:' + topico + ' after `subscribe()`.',
+              )
+            return canal
+          },
+          subscribe() {
+            c!.suscrito = true
+            return canal
+          },
+          state: 'joined',
+        }
+        return canal
+      },
+      removeChannel() {
+        return Promise.resolve('ok')
+      },
+      _creados: creados,
+    }
+    return sb as unknown as ClienteLily & { _creados: string[] }
+  }
+
+  it('el segundo suscriptor no revienta y cada quien tiene su canal', () => {
+    vi.stubGlobal('document', {
+      visibilityState: 'visible',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })
+    const sb = fakeSb()
+
+    const off1 = suscribirProduccion(sb, () => {})
+    // El SEGUNDO —como `LaMesa` junto a `ElHorno`— no debe tirar la pantalla.
+    let off2: () => void = () => {}
+    expect(() => {
+      off2 = suscribirProduccion(sb, () => {})
+    }).not.toThrow()
+
+    // Cada suscripción usó un canal con nombre propio, ninguno repetido.
+    expect(sb._creados.length).toBe(2)
+    expect(new Set(sb._creados).size).toBe(2)
+
+    off1()
+    off2()
   })
 })

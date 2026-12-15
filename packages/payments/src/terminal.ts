@@ -45,6 +45,21 @@ export interface CobroDeOrden {
   empleadoId?: string | null
 }
 
+/**
+ * Anticipo de un encargo con tarjeta: el importe aparece en la pinpad y, al
+ * aprobar, el servidor lo registra como anticipo (fn_encargo_anticipo). No hay
+ * venta ni folio: es un abono sobre un encargo que sigue apartado. El servidor
+ * deriva la sucursal del corte abierto; la pantalla solo manda id y monto.
+ */
+export interface CobroDeAnticipo {
+  anticipo: {
+    encargo_id: string
+    monto: number
+  }
+  idempotencyKey: string
+  empleadoId?: string | null
+}
+
 /** Entrega de encargo con venta: la orden la crea el servidor al cobrar. */
 export interface CobroDeEncargo {
   encargo: {
@@ -97,7 +112,7 @@ export type ResultadoCobroTerminal =
 
 export interface TerminalDeCobro {
   readonly nombre: string
-  cobrar(p: CobroDeOrden | CobroDeEncargo): Promise<ResultadoCobroTerminal>
+  cobrar(p: CobroDeOrden | CobroDeEncargo | CobroDeAnticipo): Promise<ResultadoCobroTerminal>
   /** Cancelación del día. Solo gerencia; truena si no se pudo. */
   cancelar(pagoId: string): Promise<{ ordenId: string; voucher: VoucherTerminal | null }>
 }
@@ -142,7 +157,12 @@ export class BanorteTerminal implements TerminalDeCobro {
     this.sb = sb
   }
 
-  async cobrar(p: CobroDeOrden | CobroDeEncargo): Promise<ResultadoCobroTerminal> {
+  async cobrar(p: CobroDeOrden | CobroDeEncargo | CobroDeAnticipo): Promise<ResultadoCobroTerminal> {
+    if ('anticipo' in p) {
+      // El anticipo por terminal vive en la cola del agente DLL (el camino
+      // certificado), no en la API. Esta clase es solo de referencia.
+      return { ok: false, estado: 'error', codigo: 'no_soportado', mensaje: 'El anticipo por terminal va por el agente DLL, no por la API.' }
+    }
     const body =
       'ordenId' in p
         ? { orden_id: p.ordenId, efectivo: p.efectivo ?? 0, idempotency_key: p.idempotencyKey, empleado_id: p.empleadoId ?? null }
@@ -215,15 +235,22 @@ export class BanorteDllTerminal implements TerminalDeCobro {
     return (data ?? []) as T[]
   }
 
-  async cobrar(p: CobroDeOrden | CobroDeEncargo): Promise<ResultadoCobroTerminal> {
-    // 1) Encolar. El servidor decide el importe y el número de control.
+  async cobrar(p: CobroDeOrden | CobroDeEncargo | CobroDeAnticipo): Promise<ResultadoCobroTerminal> {
+    // 1) Encolar. El servidor decide el importe y el número de control. El
+    //    anticipo va como un encargo de tipo 'anticipo': el servidor saca la
+    //    sucursal del corte abierto y valida el encargo antes de mandar el
+    //    importe a la pinpad.
     let pedido
     try {
-      const filas = await this.rpc<{ cobro_id: string | null; estado: string; monto: number; control_number: string; hay_terminal: boolean }>(
-        'fn_terminal_cobro_pedir',
+      const args =
         'ordenId' in p
           ? { p_idempotency_key: p.idempotencyKey, p_orden_id: p.ordenId, p_efectivo: p.efectivo ?? 0, p_empleado_id: p.empleadoId ?? null }
-          : { p_idempotency_key: p.idempotencyKey, p_encargo: p.encargo, p_empleado_id: p.empleadoId ?? null },
+          : 'anticipo' in p
+            ? { p_idempotency_key: p.idempotencyKey, p_encargo: { tipo: 'anticipo', encargo_id: p.anticipo.encargo_id, monto: p.anticipo.monto }, p_empleado_id: p.empleadoId ?? null }
+            : { p_idempotency_key: p.idempotencyKey, p_encargo: p.encargo, p_empleado_id: p.empleadoId ?? null }
+      const filas = await this.rpc<{ cobro_id: string | null; estado: string; monto: number; control_number: string; hay_terminal: boolean }>(
+        'fn_terminal_cobro_pedir',
+        args,
       )
       pedido = filas[0]
     } catch (e) {
