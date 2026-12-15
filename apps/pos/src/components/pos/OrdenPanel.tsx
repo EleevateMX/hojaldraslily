@@ -3,16 +3,12 @@ import { usePosStore } from '@/store/posStore'
 import { mxn, urlDeFoto } from '@lily/utils'
 import { ModalDescuento } from './ModalDescuento'
 import { Etiqueta, Nota } from './IconosUI'
-import { SugerenciaVenta } from './SugerenciaVenta'
-import type { ProductoVenta } from '@lily/supabase'
 
 interface Props {
   onCobrar: () => void
-  /** Catálogo activo, para sugerir venta cruzada al cajero. */
-  productos: ProductoVenta[]
 }
 
-export function OrdenPanel({ onCobrar, productos }: Props) {
+export function OrdenPanel({ onCobrar }: Props) {
   const {
     items, incrementar, decrementar, quitarItem, limpiarOrden,
     descuentoManual, setDescuentoManual,
@@ -152,8 +148,6 @@ export function OrdenPanel({ onCobrar, productos }: Props) {
       {/* Pie: descuento + totales + cobrar */}
       {items.length > 0 && (
         <div className="border-t border-sa-green-ink/10 flex-shrink-0 bg-white">
-          <SugerenciaVenta productos={productos} />
-
           {/* Totales */}
           <div className="px-5 pt-4 pb-1 space-y-1.5">
             <div className="flex justify-between items-center text-sm">
