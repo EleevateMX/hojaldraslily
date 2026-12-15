@@ -277,8 +277,9 @@ export function TarjetaDeProduccion({
   const { orden, item } = pendiente
   const foto = urlDeFoto(item.imagen_url, import.meta.env.BASE_URL)
   const falta = Math.max(0, item.moldes - item.armados)
-  // No se puede bajar de lo que ya entró al horno o salió.
-  const piso = item.enHorno + item.horneados
+  // «Quitar» baja hasta 0: en el modelo nuevo marcar es producir (y mueve
+  // inventario), así que bajar un molde es corregir, no algo imposible.
+  const piso = 0
   const pct = item.moldes > 0 ? Math.min(100, Math.round((item.armados / item.moldes) * 100)) : 0
   const min = minutosDeHora(orden.hora_objetivo)
   const ahoraMin = ahora.getHours() * 60 + ahora.getMinutes()
@@ -423,7 +424,7 @@ export function Mesa({
           {verTerminados && (
             <div className="space-y-2 mt-3">
               {terminados.map(({ orden, item }) => {
-                const piso = item.enHorno + item.horneados
+                const piso = 0
                 return (
                   <div key={item.id} className="rounded-sa-lg border-2 border-sa-mint/30 bg-sa-mint/[0.05] p-4 flex items-center justify-between gap-3">
                     <div className="min-w-0">
