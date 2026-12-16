@@ -60,8 +60,8 @@ export interface VentaDelPeriodo extends VentaDelDia {
 
 /**
  * Qué se factura en un rango de fechas: las ventas pagadas, una por folio.
- * Con `banco` ('tarjeta'|'inbursa'|'transferencia') trae solo la parte de ese
- * banco, para timbrar la global por banco.
+ * Con `banco` ('tarjeta'|'inbursa'|'transferencia'|'efectivo') trae solo la
+ * parte de ese banco, para timbrar la global por banco.
  */
 export async function ventasDelPeriodo(
   sb: ClienteLily,
@@ -83,8 +83,9 @@ export async function facturasListar(sb: ClienteLily, desde: string, hasta: stri
 
 // --------- Desglose por método (informativo, para contabilidad) ------------
 // La contadora quiere ver, de un periodo, cuánto entró por cada forma de pago
-// para saber qué timbrar al SAT. Es de solo lectura (no timbra). La global de
-// hoy ampara solo lo de tarjeta; el efectivo se timbra aparte (Monto manual).
+// para saber qué timbrar al SAT. Es de solo lectura (no timbra). La global por
+// periodo ya se timbra por banco, EFECTIVO incluido (folio por folio); este
+// desglose sirve para verlo todo junto y para el monto manual multi-método.
 
 /** Lo que entró por un método en el periodo, con el rango de folios de ese método. */
 export interface DesgloseMetodo {

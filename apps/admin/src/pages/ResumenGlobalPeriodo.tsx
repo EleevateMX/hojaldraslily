@@ -16,7 +16,7 @@ import { ErrorMsg, OkMsg, cx } from '../ui'
  * pronto en ContaDigital), aquí se teclea el folio ya facturado y se saca del
  * global. Reusa la marca de `folios_facturados_externo`.
  *
- *   Factura global = Total de ventas (terminal + transferencia) − lo facturado
+ *   Factura global = Total de ventas (terminal, transferencia y efectivo) − lo facturado
  *
  * `onCambio` avisa al padre para que recargue su lista y su «Total a facturar».
  */
@@ -24,6 +24,7 @@ const NOMBRE_BANCO: Record<string, string> = {
   tarjeta: 'Terminal 1 · Banorte',
   inbursa: 'Terminal 2 · Inbursa',
   transferencia: 'Transferencia',
+  efectivo: 'Efectivo',
 }
 
 export default function ResumenGlobalPeriodo({
@@ -128,7 +129,7 @@ export default function ResumenGlobalPeriodo({
 
   const NUM = [
     { label: 'Folios del periodo', valor: resumen ? String(resumen.folios_periodo) : '…', fuerte: false },
-    { label: 'Total de ventas', valor: resumen ? mxn(resumen.total_ventas) : '…', fuerte: false, nota: 'terminal + transferencia' },
+    { label: 'Total de ventas', valor: resumen ? mxn(resumen.total_ventas) : '…', fuerte: false, nota: 'terminal, transferencia y efectivo' },
     { label: 'Total facturado', valor: resumen ? mxn(resumen.total_facturado) : '…', fuerte: false, nota: 'nominativa · global · Fei' },
     { label: 'Factura global', valor: resumen ? mxn(resumen.total_global) : '…', fuerte: true, nota: 'lo que se timbra' },
   ] as const

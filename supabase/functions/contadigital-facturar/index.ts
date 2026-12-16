@@ -79,7 +79,7 @@ Deno.serve(async (req) => {
     ambiente?: string; solo_guardar?: boolean; comentario?: string
     prefactura_id?: string; renglon_unico?: boolean
     // Qué banco se timbra (solo en 'periodo'): 'tarjeta' (Banorte) | 'inbursa'
-    // (Terminal 2) | 'transferencia'. Vacío = global combinada (como antes).
+    // (Terminal 2) | 'transferencia' | 'efectivo'. Vacío = global combinada.
     banco?: string
   }
   try { body = await req.json() } catch { return falla(400, 'cuerpo', 'JSON inválido') }
@@ -148,8 +148,8 @@ Deno.serve(async (req) => {
     // Por banco (Banorte/Inbursa/Transferencia) o combinada. Cada banco es su
     // propia global, con su propio FolioOriginal, para timbrar una por banco.
     const banco = (body.banco ?? '').trim()
-    if (banco && !['tarjeta', 'inbursa', 'transferencia'].includes(banco)) {
-      return falla(400, 'banco', 'Banco no reconocido (tarjeta | inbursa | transferencia)')
+    if (banco && !['tarjeta', 'inbursa', 'transferencia', 'efectivo'].includes(banco)) {
+      return falla(400, 'banco', 'Banco no reconocido (tarjeta | inbursa | transferencia | efectivo)')
     }
     const { data: ventas, error: eVentas } = banco
       ? await sb.rpc('fn_facturacion_periodo_banco', { p_desde: desde, p_hasta: hasta, p_banco: banco })
