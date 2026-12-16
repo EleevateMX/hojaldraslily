@@ -72,15 +72,20 @@ export default function Isyconta({
   const [cfdis, setCfdis] = useState<SondaCfdis | null>(null)
   const [buscando, setBuscando] = useState(false)
 
+  // Una sola vez al montar. `fuente` NO va en las dependencias: con el valor por
+  // omisión (`() => estadoContaDigital(sb)`) es una función nueva en cada
+  // render, así que ponerla ahí re-dispara el efecto sin parar y el `vivo` del
+  // cleanup apaga el `.finally` —el spinner se quedaba en «Consultando…» para
+  // siempre—. El arnés no lo veía porque ahí `fuente` llega estable por prop.
   useEffect(() => {
     let vivo = true
-    setCargando(true)
     fuente()
       .then((e) => { if (vivo) { setEstado(e); setError(e.ok ? null : (e.error?.mensaje ?? 'ContaDigital no respondió bien.')) } })
       .catch((e) => { if (vivo) setError(mensajeDeError(e)) })
       .finally(() => { if (vivo) setCargando(false) })
     return () => { vivo = false }
-  }, [fuente])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   async function buscarCfdis() {
     setBuscando(true)
