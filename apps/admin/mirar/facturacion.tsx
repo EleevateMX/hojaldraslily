@@ -94,7 +94,7 @@ createRoot(document.getElementById('root')!).render(
         alTimbrar={async (): Promise<ResultadoTimbrado> => avisoSecretos}
         alTimbrarPeriodo={async (): Promise<ResultadoTimbrado> => avisoSecretos}
         alTimbrarManual={async (): Promise<ResultadoTimbrado> => avisoSecretos}
-        alCancelar={async () => 73}
+        alCancelar={async (a) => ({ ok: true, folios_liberados: 73, soloLocal: !!a.soloLiberar })}
       />
     </div>
   </div>,

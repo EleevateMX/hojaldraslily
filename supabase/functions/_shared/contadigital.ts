@@ -218,6 +218,40 @@ export async function guardarProducto(
   return desenvolver(res)
 }
 
+/**
+ * Cancela un CFDI ya timbrado ante el SAT, por ContaDigital. `motivo` es la
+ * clave del SAT (01 sustitución, 02 errores sin relación, 03 no se llevó a cabo,
+ * 04 nominativa de una global) y `folioSustitucion` es el UUID de la factura que
+ * la sustituye —solo con motivo 01—. Devuelve la respuesta CRUDA (no lanza en
+ * error de negocio), para poder guardarla y decidir el éxito mirándola: una
+ * cancelación es irreversible, así que no se adivina.
+ */
+export async function cancelarCfdi(
+  cfg: ConfigContaDigital,
+  token: string,
+  datos: { id?: number; uuid: string; idEmpresa?: number; motivo: string; folioSustitucion?: string },
+): Promise<any> {
+  // Se mandan varias claves plausibles (Id/UUID/Motivo/FolioSustitucion…) porque
+  // el manual no documenta el cuerpo exacto; ContaDigital ignora las que le
+  // sobren. La ruta también es la más probable por analogía con /cfdi.json.
+  const cuerpo: Record<string, unknown> = {
+    Id: datos.id ?? 0,
+    UUID: datos.uuid,
+    Uuid: datos.uuid,
+    IdEmpresa: datos.idEmpresa ?? 0,
+    Motivo: datos.motivo,
+    MotivoCancelacion: datos.motivo,
+    FolioSustitucion: datos.folioSustitucion ?? '',
+    FolioFiscalSustitucion: datos.folioSustitucion ?? '',
+    UUIDSustitucion: datos.folioSustitucion ?? '',
+  }
+  return await pedir(cfg.base, '/cfdi/cancelar.json', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify(cuerpo),
+  })
+}
+
 /** Timbra (o guarda) la factura. Devuelve la respuesta cruda CfdiNuevoRes. */
 export async function timbrar(
   cfg: ConfigContaDigital,
