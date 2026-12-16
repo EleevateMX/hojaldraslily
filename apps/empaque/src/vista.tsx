@@ -209,19 +209,43 @@ function cuandoEnTarjeta(e: Encargo, tipo: TipoDeColumna): string {
   return h ? `${dia} ${h}` : dia
 }
 
+/**
+ * La pastilla de «N cuadros», REMARCADA y con color por tamaño: es lo que
+ * distingue qué paquete hay que cortar (6 / 12 / 24 / 48). Un color por tamaño
+ * para que a un metro se sepa cuál es sin leer el número.
+ */
+function pastillaCuadros(n: number): string {
+  const base = 'inline-block align-middle font-display text-xl leading-none rounded-full px-3 py-1'
+  // Carmín profundo (`sa-green-deep`) NO se usa aquí: es el color de alarma
+  // («Se pasó», «Va de viaje»), y un «48 cuadros» en ese rojo se lo gastaría.
+  const color =
+    n >= 48 ? 'bg-sa-green-ink text-sa-cream'
+    : n >= 24 ? 'bg-sa-banana text-sa-green-ink'
+    : n >= 12 ? 'bg-sa-mint text-white'
+    : 'bg-sa-strawberry text-sa-green-deep'
+  return `${base} ${color}`
+}
+
 function Renglones({ e }: { e: Encargo }) {
   return (
-    <ul className="mt-2.5 space-y-1">
+    <ul className="mt-2 space-y-2">
       {e.items.map((i) => {
         const { sabor, medida } = partirNombreDeVenta(i.producto)
+        const m = medida ? /(\d+)\s*cuadros/i.exec(medida) : null
+        const cuadros = m ? Number(m[1]) : null
+        // El tamaño sin el «N cuadros» (p. ej. «Grande»), para no repetirlo.
+        const tamano = medida
+          ? medida.replace(/\d+\s*cuadros/i, '').replace(/·\s*$/, '').replace(/^\s*·\s*/, '').trim()
+          : ''
         return (
-          // Lo que se EMPACA va grande: es lo que quien empaca lee para cortar
-          // los paquetes. El número a empacar manda, luego el sabor.
-          <li key={i.id} className="flex items-baseline gap-2.5 font-body text-2xl leading-snug">
-            <span className="font-display text-3xl w-10 shrink-0 tabular-nums">{i.cantidad}</span>
-            <span className="min-w-0">
-              {sabor}
-              {medida && <span className="text-lg text-sa-green-ink/50"> · {medida}</span>}
+          // El PEDIDO va grande: es lo que quien empaca lee para cortar los
+          // paquetes. El número manda, luego el sabor, y los cuadros remarcados.
+          <li key={i.id} className="flex items-baseline gap-2.5 font-body text-3xl leading-tight flex-wrap">
+            <span className="font-display text-4xl w-12 shrink-0 tabular-nums">{i.cantidad}</span>
+            <span className="min-w-0 flex items-baseline gap-x-2 gap-y-1 flex-wrap">
+              <span>{sabor}</span>
+              {tamano && <span className="text-xl text-sa-green-ink/50">· {tamano}</span>}
+              {cuadros != null && <span className={pastillaCuadros(cuadros)}>{cuadros} cuadros</span>}
             </span>
           </li>
         )
@@ -255,8 +279,9 @@ function PorEmpacar({
           : 'bg-white border-sa-banana border-l-8',
       ].join(' ')}
     >
-      {/* El nombre con todo el ancho: es lo que se escribe en la caja. */}
-      <p className="font-display text-2xl leading-tight text-sa-green-ink break-words">{e.cliente}</p>
+      {/* El nombre con todo el ancho: es lo que se escribe en la caja. Va más
+          chico que el pedido —lo que se empaca manda—, pero igual se lee. */}
+      <p className="font-display text-xl leading-tight text-sa-green-ink break-words">{e.cliente}</p>
       <p className="font-mono text-[11px] uppercase tracking-wide text-sa-green-ink/45 mt-0.5">
         {cuando ? `${cuando} · ` : ''}
         {e.folio != null ? `#${e.folio}` : 'sin folio'}
