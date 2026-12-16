@@ -211,15 +211,17 @@ function cuandoEnTarjeta(e: Encargo, tipo: TipoDeColumna): string {
 
 function Renglones({ e }: { e: Encargo }) {
   return (
-    <ul className="mt-2 space-y-0.5">
+    <ul className="mt-2.5 space-y-1">
       {e.items.map((i) => {
         const { sabor, medida } = partirNombreDeVenta(i.producto)
         return (
-          <li key={i.id} className="flex items-baseline gap-2 font-body text-lg leading-snug">
-            <span className="font-display text-xl w-8 shrink-0 tabular-nums">{i.cantidad}</span>
+          // Lo que se EMPACA va grande: es lo que quien empaca lee para cortar
+          // los paquetes. El número a empacar manda, luego el sabor.
+          <li key={i.id} className="flex items-baseline gap-2.5 font-body text-2xl leading-snug">
+            <span className="font-display text-3xl w-10 shrink-0 tabular-nums">{i.cantidad}</span>
             <span className="min-w-0">
               {sabor}
-              {medida && <span className="text-sa-green-ink/50"> · {medida}</span>}
+              {medida && <span className="text-lg text-sa-green-ink/50"> · {medida}</span>}
             </span>
           </li>
         )
