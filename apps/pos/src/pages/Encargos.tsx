@@ -21,6 +21,7 @@ import {
   listarProductosDelDia,
   listarProductosParaVenta,
   listarOrdenesConTiempo,
+  suscribirProduccion,
   faltaPara,
   horaDeSalida,
   partirNombreDeVenta,
@@ -319,6 +320,24 @@ export function Encargos() {
   useEffect(() => {
     void cargar()
     void listarOrdenesConTiempo(sb).then(setHorno).catch(() => {})
+  }, [cargar])
+
+  // En vivo: cuando Empaque marca un encargo como empacado (o cambia la
+  // producción), la caja lo refleja sola —la pastilla «Empacado» aparece sin
+  // reabrir la pestaña—. Es el mismo canal que usan las pantallas de estación.
+  // El poll de respaldo cubre los segundos en que el canal se cae y reconecta
+  // en silencio (CLAUDE.md §2.10).
+  useEffect(() => {
+    const refrescar = () => {
+      void cargar(false)
+      void listarOrdenesConTiempo(sb).then(setHorno).catch(() => {})
+    }
+    const off = suscribirProduccion(sb, refrescar)
+    const t = setInterval(refrescar, 15000)
+    return () => {
+      off()
+      clearInterval(t)
+    }
   }, [cargar])
 
   useEffect(() => {
