@@ -94,11 +94,16 @@ Apunta ("Navegador: " + [IO.Path]::GetFileName($NAV))
 # -----------------------------------------------------------------------------
 #  2. Las apps que se abren en el local
 # -----------------------------------------------------------------------------
+# Las apps se sirven desde la VITRINA de GitHub Pages: los dominios propios
+# (caja.hojaldraslily.com, etc.) todavia no estan configurados en Cloudflare.
+# Cada app vive bajo /hojaldraslily/app/<carpeta>/ -- y la CAJA es la carpeta
+# 'pos'. El dia que se contraten los dominios, se cambia solo esta linea.
+$SITIO = 'https://eleevatemx.github.io/hojaldraslily/app'
 $APPS = @(
-  [pscustomobject]@{ clave = 'produccion'; titulo = 'Produccion'; url = 'https://produccion.hojaldraslily.com'; perfil = 'lily-produccion' }
-  [pscustomobject]@{ clave = 'horno';      titulo = 'Horno';      url = 'https://horno.hojaldraslily.com';      perfil = 'lily-horno'      }
-  [pscustomobject]@{ clave = 'empaque';    titulo = 'Empaque';    url = 'https://empaque.hojaldraslily.com';    perfil = 'lily-empaque'    }
-  [pscustomobject]@{ clave = 'caja';       titulo = 'Caja';       url = 'https://caja.hojaldraslily.com';       perfil = 'lily-caja'       }
+  [pscustomobject]@{ clave = 'produccion'; titulo = 'Produccion'; url = "$SITIO/produccion/"; perfil = 'lily-produccion' }
+  [pscustomobject]@{ clave = 'horno';      titulo = 'Horno';      url = "$SITIO/horno/";      perfil = 'lily-horno'      }
+  [pscustomobject]@{ clave = 'empaque';    titulo = 'Empaque';    url = "$SITIO/empaque/";    perfil = 'lily-empaque'    }
+  [pscustomobject]@{ clave = 'caja';       titulo = 'Caja';       url = "$SITIO/pos/";        perfil = 'lily-caja'       }
 )
 # La CAJA va al FINAL a proposito: es la ventana que debe quedar al frente
 # cuando termine todo, con el PIN listo para que el cajero entre.
@@ -272,7 +277,7 @@ function Espera-Red([int]$segundos) {
   while ((Get-Date) -lt $fin) {
     $intento++
     try {
-      $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 6 -Uri 'https://caja.hojaldraslily.com/'
+      $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 6 -Uri "$SITIO/pos/"
       if ($r.StatusCode -eq 200) {
         Apunta ("Internet listo (intento $intento).")
         return $true
