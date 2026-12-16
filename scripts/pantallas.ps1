@@ -75,6 +75,44 @@ $SWP_MOSTRAR = 0x0040   # SWP_SHOWWINDOW
 $SW_RESTAURAR = 9
 
 # -----------------------------------------------------------------------------
+#  Ocultar la barra de tareas de Windows (kiosco limpio)
+# -----------------------------------------------------------------------------
+#  Las apps van en pantalla completa (F11), pero si F11 no toma en alguna
+#  ventana, la barra de Windows -que va SIEMPRE encima- se asoma por abajo. Se
+#  pone la barra en AUTO-OCULTAR con la API documentada del shell (ABM_SETSTATE
+#  + ABS_AUTOHIDE): desaparece sola y solo se asoma si alguien lleva el mouse al
+#  borde de abajo, para dar mantenimiento. No reinicia el explorador y repetirlo
+#  en cada arranque no hace dano.
+if (-not ('ShakeBarra' -as [type])) {
+  Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class ShakeBarra {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct APPBARDATA {
+    public uint cbSize; public IntPtr hWnd; public uint uCallbackMessage;
+    public uint uEdge; public int left, top, right, bottom; public IntPtr lParam;
+  }
+  [DllImport("shell32.dll")] public static extern IntPtr SHAppBarMessage(uint dwMessage, ref APPBARDATA pData);
+  [DllImport("user32.dll")] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+}
+"@
+}
+
+function Oculta-Barra {
+  try {
+    $d = New-Object ShakeBarra+APPBARDATA
+    $d.cbSize = [Runtime.InteropServices.Marshal]::SizeOf([type]'ShakeBarra+APPBARDATA')
+    $d.hWnd = [ShakeBarra]::FindWindow('Shell_TrayWnd', $null)
+    $d.lParam = [IntPtr]1            # ABS_AUTOHIDE
+    [void][ShakeBarra]::SHAppBarMessage(0x0000000a, [ref]$d)   # ABM_SETSTATE
+    Apunta 'Barra de tareas: en auto-ocultar.'
+  } catch {
+    Apunta ('[i] No se pudo ocultar la barra de tareas: ' + $_.Exception.Message)
+  }
+}
+
+# -----------------------------------------------------------------------------
 #  1. El navegador
 # -----------------------------------------------------------------------------
 $NAV = @(
@@ -418,6 +456,10 @@ foreach ($app in $APPS) {
   Apunta ('Abriendo ' + $app.titulo + '...')
   Abre-App $app $mapa[$app.clave]
 }
+
+# La barra de tareas en auto-ocultar, al final: ya con las ventanas en pantalla
+# completa, se asegura de que nada de Windows se asome por abajo.
+Oculta-Barra
 
 Di-Splash 'Listo. Buen turno.'
 Start-Sleep -Seconds 1
