@@ -494,7 +494,7 @@ export function RenglonDePedido({
   }
 
   return (
-    <div className="flex items-center gap-3 py-2 border-b border-sa-green-ink/5 last:border-0">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2 border-b border-sa-green-ink/5 last:border-0">
       {foto && <img src={foto} alt="" className="w-9 h-9 object-contain shrink-0" />}
       <div className="min-w-0 flex-1">
         <p className="font-body text-sm text-sa-green-ink leading-tight">{nombre}</p>
@@ -503,13 +503,16 @@ export function RenglonDePedido({
         </p>
       </div>
 
-      {/* El molde de ESTE renglón. Solo donde significa algo: una rosca no
-          tiene molde, y ofrecerle uno es ofrecerle una mentira.
+      {/* El molde de ESTE renglón (48/24) y el contador, juntos.
 
-          El hueco se reserva igual en los de pieza (`w-[5.5rem]`), porque si
-          no, los −/+ de las roscas quedaban en otra columna que los de las
-          hojaldras y la lista se leía como dos listas pegadas. */}
-      <div className="hidden sm:flex w-[5.5rem] shrink-0 justify-end">
+          Antes el molde iba `hidden sm:flex`: EN EL CELULAR no se veía, así que
+          no se podía elegir el tamaño por renglón y todo salía con el molde por
+          omisión. Lo reportó la casa: «no me las manda como lo fui
+          seleccionando de tamaño». Ahora se ve en todos los anchos; en el
+          teléfono el bloque baja a su propia línea (`basis-full` + el
+          `flex-wrap` del renglón). Una rosca no tiene molde, así que ahí no se
+          ofrece —ofrecerle uno es ofrecerle una mentira—. */}
+      <div className="flex items-center justify-end gap-2 basis-full sm:basis-auto sm:ml-auto shrink-0">
         {unidad === 'molde' && (
           <div
             className="flex rounded-full border border-sa-green-ink/15 overflow-hidden"
@@ -522,7 +525,7 @@ export function RenglonDePedido({
                 onClick={() => elegirMolde(m)}
                 aria-pressed={molde === m}
                 className={[
-                  'h-9 px-2.5 font-mono text-[11px] uppercase tracking-wide transition-colors',
+                  'h-9 px-3 font-mono text-xs uppercase tracking-wide transition-colors',
                   molde === m
                     ? 'bg-sa-green-ink text-sa-cream'
                     : 'text-sa-green-ink/55 hover:bg-sa-cream-soft',
@@ -533,9 +536,6 @@ export function RenglonDePedido({
             ))}
           </div>
         )}
-      </div>
-
-      <div className="flex items-center gap-2 shrink-0">
         <button
           onClick={() => poner(Math.max(0, n - 1))}
           disabled={n === 0}
