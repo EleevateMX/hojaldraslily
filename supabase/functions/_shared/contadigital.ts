@@ -194,6 +194,30 @@ export async function crearCliente(
   return desenvolver(res)
 }
 
+/** Los productos/servicios de la empresa (para encontrar el genérico de pan). */
+export async function listarProductos(cfg: ConfigContaDigital, token: string, idEmpresa: number): Promise<any[]> {
+  const res = await pedir(cfg.base, `/productos.json/${idEmpresa}`, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${token}` },
+  })
+  const r = desenvolver(res)
+  return Array.isArray(r) ? r : (r ? [r] : [])
+}
+
+/** Crea o actualiza un producto (upsert por Id). Devuelve el producto guardado. */
+export async function guardarProducto(
+  cfg: ConfigContaDigital,
+  token: string,
+  producto: Record<string, unknown>,
+): Promise<any> {
+  const res = await pedir(cfg.base, '/productos.json', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify(producto),
+  })
+  return desenvolver(res)
+}
+
 /** Timbra (o guarda) la factura. Devuelve la respuesta cruda CfdiNuevoRes. */
 export async function timbrar(
   cfg: ConfigContaDigital,
