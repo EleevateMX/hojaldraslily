@@ -1832,6 +1832,34 @@ nuevo**: timbrar una global chica y bajar su XML (mismo pg_net) para ver que
 genérico), así que las dos facturaciones —global y nominativa, todos sus
 renglones— salen a tasa 0.
 
+**Módulo «Isyconta»: el tablero de ContaDigital** (16/12). La casa pidió, dentro
+de los módulos de Facturación, uno llamado **Isyconta** con el tablero de
+ContaDigital para KALALEV HOLDING, con los secretos que ya tiene el proyecto. Es
+una pestaña nueva en Admin (grupo «Ventas y dinero», junto a Facturación),
+**de solo lectura**, que `contabilidad` también ve (es fiscal). Vive en
+`apps/admin/src/pages/Isyconta.tsx`; se mira con `apps/admin/mirar/isyconta.html`.
+Lo alimenta la Edge Function **`contadigital-cuenta`** (autocontenida como
+`contadigital-clientes`, gerencia/contabilidad por `fn_puede_facturar`), con dos
+acciones:
+- **`resumen`** (al abrir): junta en una llamada lo que la API deja ver —emisor
+  y **TIMBRES disponibles** (Creditos de `conectar.json`), serie activa y
+  conteos de catálogos (`cfdi/utiles.json`), el **producto fiscal de pan** con su
+  trato de IVA (tasa 0% vs exento, de `productos.json`) y los **clientes dados de
+  alta** (`clientes.json`)—. El tablero pinta cifras arriba (timbres, ambiente,
+  serie, nº de clientes; timbres en carmín si quedan ≤5), y paneles de emisor,
+  producto fiscal (con la pastilla Tasa 0%/Revisar) y la tabla de clientes.
+- **`cfdis`** (botón «Buscar facturas emitidas»): **sonda** para listar los CFDI
+  ya emitidos (incluidos los hechos en el portal). El manual NO documenta ese
+  endpoint, así que prueba varias rutas (`/cfdi.json/{emp}`, `/cfdis.json/…`,
+  `/cfdi/listar.json/…`, `/cfdi/consultar.json/…`, `/comprobantes.json/…`) y
+  devuelve la primera que conteste una lista, o `disponible:false` con el detalle
+  de lo que se probó. Si la API no deja, el tablero dice que para conciliar se
+  exporten los XML del portal. Queda **por confirmar en vivo** cuál ruta (si
+  alguna) existe —desde este contenedor no se puede llamar (no hay JWT de
+  gerencia ni la API Key en la base)—.
+Query layer: `estadoContaDigital`/`sondearCfdisContaDigital` en
+`packages/supabase/src/queries/facturacion.ts`.
+
 ### 2.14 Cobro con tarjeta por el agente DLL (cola), y el voucher opcional
 
 La casa se fue por el camino **certificado** de Banorte: el DLL `PINPAD.TPV`
