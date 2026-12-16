@@ -20,12 +20,11 @@ import Impresoras from './pages/Impresoras'
 import Sistema from './pages/Sistema'
 import Cortes from './pages/Cortes'
 import Facturacion from './pages/Facturacion'
-import Isyconta from './pages/Isyconta'
 import Descargas from './pages/Descargas'
 import HojaldrIA from './components/HojaldrIA'
 import { useSesion } from './sesion'
 
-type Tab = 'dashboard' | 'reporte' | 'envivo' | 'menus' | 'produccion' | 'almacen' | 'diagnostico' | 'menu' | 'categorias' | 'combos' | 'inventario' | 'ventas' | 'clientes' | 'cortes' | 'facturacion' | 'isyconta' | 'registro' | 'empleados' | 'impresoras' | 'descargas' | 'sistema'
+type Tab = 'dashboard' | 'reporte' | 'envivo' | 'menus' | 'produccion' | 'almacen' | 'diagnostico' | 'menu' | 'categorias' | 'combos' | 'inventario' | 'ventas' | 'clientes' | 'cortes' | 'facturacion' | 'registro' | 'empleados' | 'impresoras' | 'descargas' | 'sistema'
 
 const w = 18
 
@@ -117,11 +116,6 @@ const IconFacturacion = () => (
     <path d="M6 2h9l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z" /><polyline points="14 2 14 8 20 8" /><path d="M9 13h6M9 17h6" />
   </svg>
 )
-const IconIsyconta = () => (
-  <svg width={w} height={w} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="3" y="3" width="18" height="18" rx="2" /><path d="M8 17V9M12 17v-4M16 17v-7" />
-  </svg>
-)
 const IconRegistro = () => (
   <svg width={w} height={w} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
     <path d="M3 3v5h5" /><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8" /><path d="M12 7v5l3 2" />
@@ -177,7 +171,6 @@ const navGrupos: NavGrupo[] = [
     { id: 'cortes', label: 'Cortes de caja', Icon: IconCortes },
     { id: 'registro', label: 'Registro de cambios', Icon: IconRegistro },
     { id: 'facturacion', label: 'Facturación', Icon: IconFacturacion },
-    { id: 'isyconta', label: 'Isyconta', Icon: IconIsyconta },
   ] },
   { titulo: 'Catálogo', items: [
     { id: 'menu', label: 'Menú', Icon: IconMenu },
@@ -213,10 +206,7 @@ export default function App() {
   // servidor le negaría.
   const sesion = useSesion()
   const soloFacturacion = sesion?.rol === 'contabilidad'
-  // Contabilidad ve Facturación e Isyconta (las dos son fiscales); nada más.
-  const items = soloFacturacion
-    ? navItems.filter((n) => n.id === 'facturacion' || n.id === 'isyconta')
-    : navItems
+  const items = soloFacturacion ? navItems.filter((n) => n.id === 'facturacion') : navItems
   // Para pintar la barra: contabilidad ve un solo ítem sin encabezado; el
   // resto ve los grupos completos.
   const grupos: NavGrupo[] = soloFacturacion ? [{ titulo: '', items }] : navGrupos
@@ -245,11 +235,9 @@ export default function App() {
   // teléfono lleva una cabecera con la sección actual y un botón que abre la
   // lista completa — se ve todo y se toca lo que se busca.
   const [menuAbierto, setMenuAbierto] = useState(false)
-  // Para contabilidad, la pestaña activa solo puede ser Facturación o Isyconta;
-  // un hash viejo con otra cosa cae a Facturación.
-  const tabActivo: Tab = soloFacturacion
-    ? (tab === 'isyconta' ? 'isyconta' : 'facturacion')
-    : tab
+  // Para contabilidad, la pestaña activa es siempre Facturación, aunque el
+  // estado traiga otra cosa de un hash viejo.
+  const tabActivo: Tab = soloFacturacion ? 'facturacion' : tab
   const actual = items.find((n) => n.id === tabActivo)
 
   return (
@@ -320,7 +308,6 @@ export default function App() {
         {tabActivo === 'cortes' && <Cortes />}
         {tabActivo === 'registro' && <Registro />}
         {tabActivo === 'facturacion' && <Facturacion />}
-        {tabActivo === 'isyconta' && <Isyconta />}
         {tabActivo === 'inventario' && <Inventario />}
         {tabActivo === 'empleados' && <Empleados />}
         {tabActivo === 'impresoras' && <Impresoras />}

@@ -1835,9 +1835,12 @@ renglones— salen a tasa 0.
 **Módulo «Isyconta»: el tablero de ContaDigital** (16/12). La casa pidió, dentro
 de los módulos de Facturación, uno llamado **Isyconta** con el tablero de
 ContaDigital para KALALEV HOLDING, con los secretos que ya tiene el proyecto. Es
-una pestaña nueva en Admin (grupo «Ventas y dinero», junto a Facturación),
-**de solo lectura**, que `contabilidad` también ve (es fiscal). Vive en
-`apps/admin/src/pages/Isyconta.tsx`; se mira con `apps/admin/mirar/isyconta.html`.
+una **pestaña DENTRO de Admin → Facturación** (el `modo` de `Facturacion.tsx`,
+junto a «Factura global», «Facturar a un cliente» y «Desglose»), **de solo
+lectura**. Como el rol **`contabilidad`** solo ve Facturación, ahí mismo ve
+Isyconta (gerencia también). Vive en `apps/admin/src/pages/Isyconta.tsx`
+(con prop `embebido` para no repetir el encabezado grande dentro de
+Facturación); se mira con `apps/admin/mirar/isyconta.html`.
 Lo alimenta la Edge Function **`contadigital-cuenta`** (autocontenida como
 `contadigital-clientes`, gerencia/contabilidad por `fn_puede_facturar`), con dos
 acciones:

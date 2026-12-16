@@ -58,9 +58,12 @@ function ClavesFiscales({ datos }: { datos: Record<string, unknown> }) {
 export default function Isyconta({
   fuente = () => estadoContaDigital(sb),
   fuenteCfdis = () => sondearCfdisContaDigital(sb),
+  embebido = false,
 }: {
   fuente?: () => Promise<EstadoContaDigital>
   fuenteCfdis?: () => Promise<SondaCfdis>
+  /** Dentro de la página de Facturación: sin el encabezado grande propio. */
+  embebido?: boolean
 } = {}) {
   const [estado, setEstado] = useState<EstadoContaDigital | null>(null)
   const [cargando, setCargando] = useState(true)
@@ -97,12 +100,18 @@ export default function Isyconta({
 
   return (
     <div>
-      <PageHeader
-        title="Isyconta"
-        subtitle={
-          <>ContaDigital · <b>{emisor?.nombre ?? 'KALALEV HOLDING'}</b>{emisor?.rfc ? <> · {emisor.rfc}</> : null}</>
-        }
-      />
+      {embebido ? (
+        <p className="text-sm text-sa-green-ink/60 mb-5">
+          ContaDigital · <b>{emisor?.nombre ?? 'KALALEV HOLDING'}</b>{emisor?.rfc ? <> · {emisor.rfc}</> : null}
+        </p>
+      ) : (
+        <PageHeader
+          title="Isyconta"
+          subtitle={
+            <>ContaDigital · <b>{emisor?.nombre ?? 'KALALEV HOLDING'}</b>{emisor?.rfc ? <> · {emisor.rfc}</> : null}</>
+          }
+        />
+      )}
 
       {error && (
         <ErrorMsg>
