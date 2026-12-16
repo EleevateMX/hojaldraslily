@@ -1798,11 +1798,25 @@ cuadren con exento/tasacero/objetoimp/porcentajeiva) en vez de inventar el esque
 y deja antes/después en la tabla **`contadigital_diagnostico`** (`fn_contadigital_
 diagnostico_ultimo`) para verificar sin entrar al portal. Si al guardar ContaDigital
 devolviera un Id distinto al 45977, la pantalla avisa (habría creado otro producto).
-**Pendiente de corrida real**: que la casa dé «Revisar» y «Poner en Tasa 0%» una
-vez; después se confirma con `select datos from contadigital_diagnostico order by
-creado_at desc` y, si el nombre del campo que usa ContaDigital no cuadró con las
-regex, se afina con lo que quedó en esa tabla. Las ya timbradas no cambian (se
-rehacen con Cancelar). Se mira con `apps/admin/mirar/producto-fiscal.html`.
+Se mira con `apps/admin/mirar/producto-fiscal.html`.
+
+**RESUELTO (16/12) — el que decide tasa0/exento es el RENGLÓN, no el producto.**
+Al correr «Revisar», el producto 45977 resultó traer **solo `Tasa: 0`** (sin campo
+Exento/TasaCero/ObjetoImpuesto), así que ese botón NO era el lever —el producto ya
+está en 0—. Para saber la verdad se **bajó el XML real** de una timbrada por pg_net
+(`net.http_get` al `xml_link` de ContaDigital, que el contenedor no alcanza pero la
+base sí) y decía **`TipoFactor="Exento"` · `ObjetoImp="02"` · sin `TasaOCuota`**:
+salía EXENTO. El lever es el **renglón del CFDI**: `contadigital-facturar` mandaba
+`TasaCero: true`, y ContaDigital eso lo renderiza como **Exento** (su `TasaCero` NO
+es «tasa 0%», es «sin IVA»). Arreglo: el renglón ahora manda **`TasaCero: false`**
+con `PorcentajeIVA: 0` (gravado a 0%), para que emita el traslado de IVA a
+`TasaOCuota 0.000000` (`TipoFactor="Tasa"`). Edge Function `contadigital-facturar`
+**v22**. Las ya timbradas siguen exento (se rehacen con Cancelar). El botón de
+producto se queda como diagnóstico. **Pendiente de confirmar con UN timbrado real
+nuevo**: timbrar una global chica y bajar su XML (mismo pg_net) para ver que
+`TipoFactor` ya sea `Tasa`; si ContaDigital necesitara otra combinación, se afina.
+**OJO: `contadigital-nominativa` tiene el MISMO `TasaCero: true`** (saldría exento
+también) — falta aplicarle el mismo cambio.
 
 ### 2.14 Cobro con tarjeta por el agente DLL (cola), y el voucher opcional
 
