@@ -12,14 +12,14 @@
 #      lugar equivocado para siempre.
 #
 #  Por eso aqui no se adivina nada: se le pregunta a Windows donde estan los
-#  monitores, se reparte por TAMANO (el grande es del cliente, los chicos son
-#  las estaciones) y despues se EMPUJA cada ventana a su sitio con la API de
-#  Windows, que Chrome no puede ignorar.
+#  monitores, se reparte por TAMANO y despues se EMPUJA cada ventana a su sitio
+#  con la API de Windows, que Chrome no puede ignorar.
 #
-#  Las estaciones son el camino del pan: produccion, horno y empaque, en ese
-#  orden de izquierda a derecha, que es como estan puestas en la mesa. Si hay
-#  menos monitores que estaciones, las ultimas comparten el de mas a la
-#  derecha; asi la PC con dos monitores sigue abriendo todo.
+#  El hardware de Lily (ya no hay kiosko): PRODUCCION es la pantalla GRANDE
+#  (24''), EMPAQUE la de en medio (la Sonic View de 22'') y la CAJA el touch
+#  mas CHICO (14''). El HORNO comparte el monitor de produccion si no tiene
+#  uno propio. Si hay menos monitores, las estaciones comparten el grande; asi
+#  la PC con dos monitores sigue abriendo todo.
 #
 #  Si algun dia el reparto automatico se equivoca, se corrige sin tocar
 #  codigo: C:\Hojaldras Lily\pantallas.txt con estas tres lineas, donde el
@@ -108,9 +108,9 @@ $APPS = @(
 # despues. Cuando vuelva, se agrega aqui con su perfil y se le da un monitor
 # en pantallas.txt; no hay que tocar nada mas.
 
-# Las estaciones tactiles, EN EL ORDEN EN QUE ESTAN PUESTAS de izquierda a
-# derecha, que es el camino del pan: produccion arma, el horno hornea, empaque
-# empaca. La caja no va aqui: esa siempre se lleva el monitor grande.
+# Las apps de estacion, en el orden del camino del pan (produccion arma, el
+# horno hornea, empaque empaca). El reparto por tamano de abajo decide en que
+# monitor cae cada una; la caja ya NO se lleva el grande (es el touch chico).
 $ESTACIONES = @('produccion', 'horno', 'empaque')
 
 # -----------------------------------------------------------------------------
@@ -134,34 +134,34 @@ function Reparte-Monitores {
 
   $mapa = @{}
 
-  # Regla: la pantalla del cliente es la GRANDE. Las estaciones son los
-  # tactiles chicos y se reparten como estan puestas en la mesa, de izquierda
-  # a derecha: produccion, horno, empaque -- que es el camino del pan.
-  $grande = $pantallas | Sort-Object { - ($_.Bounds.Width * $_.Bounds.Height) } | Select-Object -First 1
-  $mapa['caja'] = $grande
+  # Reparto por TAMANO para el hardware de Lily (ya no hay kiosko):
+  #   - PRODUCCION -> el monitor MAS GRANDE (el de 24'')
+  #   - EMPAQUE    -> el de en medio (la Sonic View de 22'')
+  #   - CAJA       -> el touch MAS CHICO (el de 14'')
+  #   - HORNO      -> comparte el de produccion si no tiene monitor propio
+  # Se mide por area de pixeles. Si dos monitores tienen la MISMA resolucion y
+  # el automatico se equivoca, se corrige en pantallas.txt (arriba); el log
+  # imprime el tamano de cada monitor para saber cual numero es cual.
+  $porTamano = @($pantallas | Sort-Object { - ($_.Bounds.Width * $_.Bounds.Height) })
+  $grande = $porTamano[0]
+  $chico  = $porTamano[$porTamano.Count - 1]
 
-  # Los chicos, ordenados por donde estan fisicamente. Se toman TODOS los que
-  # no son el grande: si manana cuelgan un cuarto monitor, cada estacion se
-  # va sola a uno en vez de seguir compartiendo.
-  $chicos = @($pantallas |
-    Where-Object { $_.DeviceName -ne $grande.DeviceName } |
-    Sort-Object { $_.Bounds.X })
+  # Produccion (y el horno, que comparte) en el grande; la caja en el chico.
+  $mapa['produccion'] = $grande
+  $mapa['horno']      = $grande
+  $mapa['caja']       = $chico
 
-  if ($chicos.Count -eq 0) {
-    Apunta '[!] Solo hay 1 monitor: todas las ventanas van encima (alt+tab para cambiar).'
-    foreach ($e in $ESTACIONES) { $mapa[$e] = $pantallas[0] }
+  if ($porTamano.Count -ge 3) {
+    # El de en medio (ni el mas grande ni el mas chico) es para empaque.
+    $mapa['empaque'] = $porTamano[1]
+  }
+  elseif ($porTamano.Count -eq 2) {
+    Apunta '[!] Solo hay 2 monitores: empaque comparte el de produccion (alt+tab).'
+    $mapa['empaque'] = $grande
   }
   else {
-    if ($chicos.Count -lt $ESTACIONES.Count) {
-      Apunta ("[!] Hay {0} estaciones y {1} monitor(es) para ellas: las ultimas comparten." -f $ESTACIONES.Count, $chicos.Count)
-    }
-    for ($i = 0; $i -lt $ESTACIONES.Count; $i++) {
-      # El ultimo monitor recoge lo que sobra, en vez de dar la vuelta: dos
-      # ventanas encimadas en el monitor de la derecha se resuelven con
-      # alt+tab; repartidas al azar, nadie sabe donde quedo cada una.
-      $n = [Math]::Min($i, $chicos.Count - 1)
-      $mapa[$ESTACIONES[$i]] = $chicos[$n]
-    }
+    Apunta '[!] Solo hay 1 monitor: todas las ventanas van encima (alt+tab para cambiar).'
+    $mapa['empaque'] = $grande
   }
 
   # La salida de emergencia: si el reparto automatico se equivoca, este
@@ -302,7 +302,11 @@ function Abre-App($app, $pantalla) {
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-session-crashed-bubble',
-    '--disable-features=TranslateUI'
+    '--disable-features=TranslateUI',
+    # Bloquea el ZOOM por pellizco a nivel del navegador, no solo del viewport:
+    # en una pantalla tactil un roce de dos dedos (o la hoja de pan) no vuelve a
+    # ampliar la pantalla. Va en todas las ventanas (caja y estaciones).
+    '--disable-pinch'
   )
   # La caja imprime el ticket por el navegador cuando no hay termica: sin
   # --kiosk-printing cada cobro saca el dialogo de Chrome y el cajero tiene

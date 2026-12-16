@@ -9,4 +9,8 @@ body {
   color: var(--sa-cream);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  /* Quita el zoom por DOBLE TOQUE (deja el desplazamiento). El pellizco lo
+     bloquea el viewport (user-scalable=no). Juntos: la pantalla táctil de
+     estación no se amplía sola con las manos en la masa. */
+  touch-action: manipulation;
 }
