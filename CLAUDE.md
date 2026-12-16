@@ -1617,26 +1617,37 @@ apareció. Se centralizó en `fechaContaDigital()` en `_shared/contadigital.ts` 
 `ahoraMerida()` ISO de las DOS Edge Functions, y **se redesplegaron**
 (`contadigital-facturar` v4, `contadigital-nominativa` v2).
 
-**Lo que FALTA para encender (solo de la casa, ya no es código):**
+**YA ESTÁ VIVO (15/12/26): la facturación global TIMBRA de verdad.** Los
+secretos `CONTADIGITAL_*` están capturados en Supabase (Edge Function Secrets:
+`CONTADIGITAL_API_KEY`, `CONTADIGITAL_PLUGIN_TOKEN`, `CONTADIGITAL_RFC =
+KHO2506056F0`, `CONTADIGITAL_ID_PRODUCTO = 45977`, `CONTADIGITAL_ID_UM = 2436`,
+`CONTADIGITAL_AMBIENTE = pro`), y el 15/12 se timbraron **facturas reales con
+UUID** por el **desglose por banco** (una global por banco): TARJETA $81,745
+(CFDI F-104), INBURSA $1,050 (F-105), TRANSFERENCIA $1,020 (F-106). La cadena
+entera (conectar → catálogos → cliente XAXX → CFDI global tasa 0% → timbrar)
+corre en producción. El total lo pone el servidor desde `fn_facturacion_dia` /
+`_periodo` / `_periodo_banco`; la pantalla nunca manda precios.
 
-1. **Capturar los secretos** (Supabase Edge Function Secrets, nunca en el repo),
-   su VALOR en el dashboard: `CONTADIGITAL_API_KEY` y `CONTADIGITAL_PLUGIN_TOKEN`
-   (los dio la casa), `CONTADIGITAL_RFC = KHO2506056F0`, `CONTADIGITAL_ID_PRODUCTO
-   = 45977`, `CONTADIGITAL_ID_UM = 2436`, `CONTADIGITAL_AMBIENTE = pro`. Opcional
-   `CONTADIGITAL_SERIE = FACTURA` (si no, la toma sola del catálogo). Es lo único
-   que falta: la Edge Function los lee del entorno, por eso la prueba de arriba se
-   hizo por pg_net con la llave a mano.
-2. El primer timbre **real** (lo pidió la casa): hay días con ventas reales para
-   facturar —**27/10 (6 folios, $1,295)** y **28/10 (14 folios, $3,865)**—; el
-   total lo pone el servidor desde `fn_facturacion_dia`.
-3. **Rotar** la API Key y el Plugin Token después, porque pasaron por el chat.
+Pendiente menor (de la casa): **rotar** la API Key y el Plugin Token, que
+pasaron por el chat.
+
+**Trampa del FolioOriginal (arreglada 16/12).** ContaDigital **reserva el
+FolioOriginal en CADA envío, también en `SoloGuardar` (una prefactura)** y en un
+intento que quedó en `error`. Sacar una vista previa y luego timbrar el MISMO
+periodo rebotaba con *«Ya existe otra factura con FolioOriginal … modifique el
+dato»* (dejó 2 filas en `error` el 15/12; se resolvió usando el desglose por
+banco, que da folio único por banco). Arreglo en `contadigital-facturar`: el
+folio que VE ContaDigital lleva un **sufijo de reintento** (`-R2`, `-R3`…)
+cuando ya hay filas con ese folio base; el `folio_original` LOCAL (idempotencia
+y amparo) se queda limpio. El anti-doble NO se afloja: vive en
+`facturas_globales_folios` (un folio de venta no se ampara dos veces) y en el
+corte de «ya timbrada» de arriba, no en el texto del FolioOriginal.
 
 Ojo con los **ambientes**: la llave que dio la casa funciona en **PRODUCCIÓN**
 (`.../dev/pro/api`); el de **pruebas** (`.../dev/pruebas/api`) usa otra llave y
 rechaza esta («API KEY incorrecta»). Validado el 28/10 por pg_net desde la
-base (el contenedor no llega a ContaDigital, la base sí). Como la API no envía
-precios desde la pantalla y el total lo pone el servidor, la primera prueba
-será un timbre **real** (lo pidió la casa) en cuanto la empresa esté de alta.
+base (el contenedor no llega a ContaDigital, la base sí). La empresa ya está de
+alta y timbrando en **producción** (ver arriba, 15/12).
 
 Decisiones fiscales tomadas (28/10): **IVA tasa 0%** (pan), uso **S01**
 (sin efectos fiscales), periodicidad **diaria**, método **PUE**. Rappi entra

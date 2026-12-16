@@ -184,6 +184,24 @@ Deno.serve(async (req) => {
     .maybeSingle()
   if (yaHay) return json(200, { ok: true, yaExistia: true, factura: yaHay })
 
+  // --- FolioOriginal sin choque ---------------------------------------------
+  // ContaDigital RESERVA el FolioOriginal en CADA envío: también en SoloGuardar
+  // (una prefactura) y en un intento que quedó en 'error'. Re-timbrar con el
+  // MISMO folio rebota con "Ya existe otra factura con FolioOriginal ... modifique
+  // el dato". Por eso el folio que VE ContaDigital lleva un sufijo de reintento
+  // cuando ya hay filas con ese folio base; el folio_original LOCAL (idempotencia
+  // y amparo de folios) se queda limpio. No se afloja el anti-doble: esa garantía
+  // vive en facturas_globales_folios (un folio de venta no se ampara dos veces) y
+  // en el corte de 'ya timbrada' de arriba — no en el texto del FolioOriginal.
+  const { count: previos } = await sb
+    .from('facturas_globales')
+    .select('id', { count: 'exact', head: true })
+    .eq('folio_original', folioOriginal)
+    .neq('estatus', 'timbrada')
+  const folioParaContaDigital = (previos ?? 0) > 0
+    ? `${folioOriginal}-R${(previos ?? 0) + 1}`
+    : folioOriginal
+
   // --- Config + conexión -----------------------------------------------------
   let cfg
   try { cfg = configContaDigital() } catch (e) {
@@ -266,7 +284,7 @@ Deno.serve(async (req) => {
       Id: 0,
       IdEmpresa: empresa.Id,
       IdRFC: idRFC,
-      FolioOriginal: folioOriginal,
+      FolioOriginal: folioParaContaDigital,
       Fecha: fechaContaDigital(),
       TipoComprobante: (porClave(u.TiposDeComprobante, 'Factura')?.Clave) ?? 'Factura',
       IdSerie: serie.Id,
