@@ -202,7 +202,13 @@ export async function listarOrdenesDeProduccion(
 // Estas tablas y funciones son nuevas y no están en los tipos generados.
 type RpcLibre = (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>
 function rpcLibre(sb: ClienteLily): RpcLibre {
-  return sb.rpc as unknown as RpcLibre
+  // OJO: NO devolver `sb.rpc` suelto. Al sacar el método de `sb` se pierde su
+  // `this`, y supabase-js revienta adentro con «Cannot read properties of
+  // undefined (reading 'rest')» (el mismo bug que tumbó 'No vino'/'Sí vino').
+  // Se envuelve para que `rpc` se llame SIEMPRE con `sb` de receptor.
+  return (fn, args) =>
+    (sb.rpc as unknown as (f: string, a: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>)
+      .call(sb, fn, args)
 }
 
 /** Normaliza un sabor para compararlo: sin acentos, sin mayúsculas, sin dobles espacios. */
