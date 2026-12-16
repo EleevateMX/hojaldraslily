@@ -1737,6 +1737,42 @@ folios (tarjeta/Inbursa/transferencia ya timbrados, 0 del efectivo marcado por
 error); 1–8 dic → efectivo **$38,985**. Se mira con
 `apps/admin/mirar/resumen-global.html` (banco activo «efectivo»).
 
+**Forma de pago del CFDI POR BANCO** (16/12, Edge Function `contadigital-facturar`
+**v21**). Hasta hoy TODA global salía con `FormaDePago: "01 Efectivo"`
+(`IdFormaDePago:1`) sin importar cómo se cobró —la transferencia timbrada del
+15/12 quedó mal, como efectivo—. Ahora el servidor elige la forma del SAT según
+el banco: Terminal 1 (Banorte) y Terminal 2 (Inbursa) → **28 Tarjeta de débito**;
+Transferencia → **03 Transferencia electrónica de fondos**; Efectivo → **01
+Efectivo**. La elige del catálogo `FormasDePago` de ContaDigital buscando por su
+descripción (`débito`/`28`, `transferencia`/`03`, `efectivo`/`01`), con respaldo a
+efectivo si no está; `body.forma_pago` (clave SAT) la fuerza. En día/combinada/
+manual sigue efectivo por omisión. La pantalla muestra bajo el selector de banco
+qué forma se usará. **Ojo: cambia el CFDI; verificar con un timbrado real** (la
+respuesta hace eco de `FormaDePago`, así que se comprueba leyendo la fila).
+
+**Cancelar una global y DEVOLVER sus folios** (16/12, migración
+`20261216130000`, `fn_cancelar_factura_global(id)`). La casa lo pidió para
+rehacer una global mal hecha. Es barato porque lo que hace facturable un folio es
+NO estar amparado: la función marca la fila `cancelada` y **borra su amparo** en
+`facturas_globales_folios` → los folios vuelven a `fn_facturacion_periodo_banco` y
+se re-timbran (el fix del FolioOriginal les pone `-R` para no chocar). Gerencia o
+contabilidad; idempotente. **NO cancela ante el SAT**: un CFDI timbrado se cancela
+en el portal de ContaDigital (la API no expone cancelación aquí); la función solo
+libera las notas y la pantalla lo dice (aviso con el UUID). Vive en Admin →
+Facturación → Facturas timbradas → **Cancelar** (confirma en una fila con el aviso
+del SAT). Se mira con `apps/admin/mirar/facturacion.html`.
+
+**PENDIENTE — Tasa 0% vs Exento** (16/12). La casa pide que el CFDI diga **tasa
+0%**, no «exento». Cada renglón YA manda `TasaCero:true, PorcentajeIVA:0` (se ve
+en `respuesta` de las timbradas), así que el «exento» NO sale del payload: lo
+decide ContaDigital en otro lado —lo más probable, la configuración fiscal del
+**producto genérico 45977** (objeto de impuesto / tipo factor) en su catálogo, o
+un campo que su soporte tiene que nombrar—. No se tocó a ciegas un campo fiscal.
+Falta: confirmar con ContaDigital el lever exacto (producto 45977 a «IVA Tasa 0%,
+objeto 02», o el campo del renglón) y aplicarlo. Desde este contenedor no se puede
+probar contra ContaDigital (sin la API key ni un JWT de gerencia; la base sí llega
+pero la key vive en secrets, no en SQL).
+
 ### 2.14 Cobro con tarjeta por el agente DLL (cola), y el voucher opcional
 
 La casa se fue por el camino **certificado** de Banorte: el DLL `PINPAD.TPV`

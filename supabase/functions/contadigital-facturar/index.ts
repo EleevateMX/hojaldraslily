@@ -81,6 +81,9 @@ Deno.serve(async (req) => {
     // Qué banco se timbra (solo en 'periodo'): 'tarjeta' (Banorte) | 'inbursa'
     // (Terminal 2) | 'transferencia' | 'efectivo'. Vacío = global combinada.
     banco?: string
+    // Forma de pago del SAT, opcional: si viene, manda sobre la del banco.
+    // Ej. '28' (tarjeta de débito), '03' (transferencia), '01' (efectivo).
+    forma_pago?: string
   }
   try { body = await req.json() } catch { return falla(400, 'cuerpo', 'JSON inválido') }
 
@@ -233,7 +236,26 @@ Deno.serve(async (req) => {
     const cp = empresa.CP || ''
     const serie = (cfg.serie ? porDescripcion(u.Series, cfg.serie) : null) ?? porDescripcion(u.Series, 'factura') ?? (u.Series ?? [])[0]
     const moneda = porDescripcion(u.Monedas, 'peso') ?? (u.Monedas ?? [])[0]
-    const forma = porDescripcion(u.FormasDePago, 'efectivo') ?? (u.FormasDePago ?? [])[0]
+    // Forma de pago del SAT según CÓMO se cobró, para que el CFDI no diga
+    // siempre «01 Efectivo». La casa la fijó por banco: Terminal 1 (Banorte) y
+    // Terminal 2 (Inbursa) = «28 Tarjeta de débito»; Transferencia = «03»;
+    // Efectivo = «01». En día/combinada/manual, efectivo por omisión. La
+    // contadora puede forzar otra con `forma_pago` (su clave SAT).
+    const buscaForma = (needles: string[]) =>
+      (u.FormasDePago ?? []).find((f: { Descripcion?: string }) =>
+        needles.some((n) => String(f.Descripcion ?? '').toLowerCase().includes(n))) ?? null
+    const FORMA_POR_BANCO: Record<string, string[]> = {
+      tarjeta: ['débito', 'debito', '28'],
+      inbursa: ['débito', 'debito', '28'],
+      transferencia: ['transferencia', '03'],
+      efectivo: ['efectivo', '01'],
+    }
+    const bancoForma = (body.banco ?? '').trim()
+    const formaForzada = (body.forma_pago ?? '').trim().toLowerCase()
+    const forma =
+      (formaForzada ? buscaForma([formaForzada]) : null) ??
+      (FORMA_POR_BANCO[bancoForma] ? buscaForma(FORMA_POR_BANCO[bancoForma]) : null) ??
+      porDescripcion(u.FormasDePago, 'efectivo') ?? (u.FormasDePago ?? [])[0]
     const usoS01 = porClave(u.UsosDeCFDI, 'S01')
     if (!usoS01) return falla(409, 'sin_uso', 'El emisor no tiene el uso de CFDI S01 (Sin efectos fiscales) disponible.')
 

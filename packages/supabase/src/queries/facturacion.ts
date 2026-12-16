@@ -158,6 +158,17 @@ export async function detalleDeFactura(sb: ClienteLily, id: string): Promise<Det
   return await rpc<DetalleFactura>(sb, 'fn_factura_detalle', { p_id: id })
 }
 
+/**
+ * Cancela una factura global EN EL SISTEMA y libera sus folios (borra su amparo),
+ * para rehacer la global. Devuelve cuántos folios liberó. OJO: no cancela ante
+ * el SAT —un CFDI timbrado se cancela en el portal de ContaDigital—; esto solo
+ * libera las notas y marca la fila cancelada. Solo gerencia o contabilidad.
+ */
+export async function cancelarFacturaGlobal(sb: ClienteLily, id: string): Promise<number> {
+  const r = await rpc<{ folios_liberados: number }[] | null>(sb, 'fn_cancelar_factura_global', { p_id: id })
+  return r?.[0]?.folios_liberados ?? 0
+}
+
 export interface ResultadoTimbrado {
   ok: boolean
   yaExistia?: boolean

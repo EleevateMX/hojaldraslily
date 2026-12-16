@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { sb } from '../lib/sb'
 import {
   ventasDelDia, ventasDelPeriodo, facturasListar, detalleDeFactura,
-  timbrarGlobal, timbrarPeriodo, timbrarManual, timbrarPrefactura,
+  timbrarGlobal, timbrarPeriodo, timbrarManual, timbrarPrefactura, cancelarFacturaGlobal,
   type VentaDelDia, type VentaDelPeriodo, type FacturaGlobal,
   type ResultadoTimbrado, type PeriodicidadGlobal, type DetalleFactura,
 } from '@lily/supabase'
@@ -107,6 +107,14 @@ const BANCOS = [
   ['efectivo', 'Efectivo'],
 ] as const
 type Banco = (typeof BANCOS)[number][0]
+
+/** La forma de pago del SAT que el servidor pone en el CFDI según el banco. */
+const FORMA_PAGO_BANCO: Record<Banco, string> = {
+  tarjeta: '28 · Tarjeta de débito',
+  inbursa: '28 · Tarjeta de débito',
+  transferencia: '03 · Transferencia electrónica de fondos',
+  efectivo: '01 · Efectivo',
+}
 
 function EstatusChip({ e }: { e: FacturaGlobal['estatus'] }) {
   if (e === 'timbrada') return <Chip tone="si">Timbrada</Chip>
@@ -300,6 +308,7 @@ export default function Facturacion({
   alTimbrarPeriodo = (a: { desde: string; hasta: string; periodicidad?: PeriodicidadGlobal } & OpcionesTimbrado) => timbrarPeriodo(sb, a),
   alTimbrarManual = (a: { desde: string; hasta: string; total: number; periodicidad?: PeriodicidadGlobal } & OpcionesTimbrado) => timbrarManual(sb, a),
   alTimbrarPrefactura = (id: string) => timbrarPrefactura(sb, id),
+  alCancelar = (id: string) => cancelarFacturaGlobal(sb, id),
   fuenteDetalle = (id: string) => detalleDeFactura(sb, id),
   fuenteCobertura = (d: string, h: string) => periodoCobertura(sb, d, h),
 }: {
@@ -312,6 +321,7 @@ export default function Facturacion({
   alTimbrarPeriodo?: (a: { desde: string; hasta: string; periodicidad?: PeriodicidadGlobal } & OpcionesTimbrado) => Promise<ResultadoTimbrado>
   alTimbrarManual?: (a: { desde: string; hasta: string; total: number; periodicidad?: PeriodicidadGlobal } & OpcionesTimbrado) => Promise<ResultadoTimbrado>
   alTimbrarPrefactura?: (id: string) => Promise<ResultadoTimbrado>
+  alCancelar?: (id: string) => Promise<number>
 } = {}) {
   // Global (a público en general), nominativa (a un cliente) o el desglose
   // informativo por método (para que contabilidad vea qué timbrar).
@@ -461,6 +471,24 @@ export default function Facturacion({
   const [detalleId, setDetalleId] = useState<string | null>(null)
   const [detalle, setDetalle] = useState<DetalleFactura | null>(null)
   const [cargandoDetalle, setCargandoDetalle] = useState(false)
+  // Qué factura se está confirmando para cancelar (y liberar sus folios).
+  const [confirmarCancel, setConfirmarCancel] = useState<string | null>(null)
+
+  // Cancela una factura EN EL SISTEMA y libera sus folios para rehacer la
+  // global. No cancela ante el SAT —eso se hace en ContaDigital—.
+  async function cancelar(id: string) {
+    setTimbrando(true); setError(null); setOk(null); setAviso(null)
+    try {
+      const n = await alCancelar(id)
+      setConfirmarCancel(null)
+      setOk(`Factura cancelada en el sistema. Se liberaron ${n} folio${n === 1 ? '' : 's'} para rehacer la global. Si ya estaba timbrada, cancélala también en ContaDigital ante el SAT.`)
+      await cargar()
+    } catch (e) {
+      setError(mensajeDeError(e))
+    } finally {
+      setTimbrando(false)
+    }
+  }
   async function verDetalle(id: string) {
     if (detalleId === id) { setDetalleId(null); setDetalle(null); return }
     setDetalleId(id); setDetalle(null); setCargandoDetalle(true)
@@ -687,6 +715,7 @@ export default function Facturacion({
               </div>
               <p className={`mt-2 text-sm ${cx.muted}`}>
                 Vas a timbrar la global de <b className="text-sa-green-ink">{bancoLabel}</b>: <b className="text-sa-green-ink">{mxn(totalMostrado)}</b> en {numFolios ?? 0} folio{numFolios === 1 ? '' : 's'}.
+                {' '}Forma de pago: <b className="text-sa-green-ink">{FORMA_PAGO_BANCO[banco]}</b>.
               </p>
             </div>
             <ResumenGlobalPeriodo desde={desde} hasta={hasta} bancoActivo={banco} onCambio={() => void cargar()} />
@@ -980,9 +1009,19 @@ export default function Facturacion({
                         </div>
                       </td>
                       <td className={cx.td}>
-                        <button className={cx.btnSec} onClick={() => void verDetalle(f.id)}>
-                          {detalleId === f.id ? 'Ocultar' : 'Ver detalle'}
-                        </button>
+                        <div className="flex flex-wrap gap-2 justify-end">
+                          <button className={cx.btnSec} onClick={() => void verDetalle(f.id)}>
+                            {detalleId === f.id ? 'Ocultar' : 'Ver detalle'}
+                          </button>
+                          {f.estatus !== 'cancelada' && (
+                            <button
+                              className="rounded-sa px-3 py-1.5 text-sm border border-sa-green-deep/40 text-sa-green-deep hover:bg-sa-green-deep/5"
+                              onClick={() => { setConfirmarCancel(f.id); setDetalleId(null) }}
+                            >
+                              Cancelar
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                     {detalleId === f.id && (
@@ -990,6 +1029,29 @@ export default function Facturacion({
                         <td className="p-0" colSpan={7}>
                           <div className="px-4 bg-sa-cream-soft/40">
                             <DetallePanel d={detalle} cargando={cargandoDetalle} />
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    {confirmarCancel === f.id && (
+                      <tr>
+                        <td className="p-0" colSpan={7}>
+                          <div className="px-4 py-3 bg-sa-green-deep/5 border-l-4 border-sa-green-deep">
+                            <p className="text-sm font-semibold text-sa-green-ink mb-1">
+                              ¿Cancelar esta factura y devolver sus folios?
+                            </p>
+                            <p className="text-xs text-sa-green-ink/70 mb-3">
+                              La marca <b>cancelada</b> y <b>libera sus notas</b> para rehacer la global correctamente.
+                              {f.uuid && <> Como ya está <b>timbrada</b> (UUID {f.uuid}), primero <b>cancélala en ContaDigital</b> ante el SAT: esto no la cancela ahí, solo la libera aquí.</>}
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              <button className={cx.btnPrimary} disabled={timbrando} onClick={() => void cancelar(f.id)}>
+                                {timbrando ? 'Cancelando…' : 'Sí, cancelar y devolver folios'}
+                              </button>
+                              <button className={cx.btnSec} disabled={timbrando} onClick={() => setConfirmarCancel(null)}>
+                                No
+                              </button>
+                            </div>
                           </div>
                         </td>
                       </tr>
