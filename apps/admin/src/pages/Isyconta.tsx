@@ -25,6 +25,20 @@ import { PageHeader, Panel, ErrorMsg, Loading, Chip, cx } from '../ui'
  * `fuente*` están para el arnés `mirar/isyconta.html`, que lo pinta sin red.
  */
 
+/** Nombres legibles para los catálogos que devuelve ContaDigital. */
+const NOMBRE_CATALOGO: Record<string, string> = {
+  Series: 'Series',
+  FormasDePago: 'Formas de pago',
+  Usos: 'Usos CFDI',
+  UsosCFDI: 'Usos CFDI',
+  Regimenes: 'Regímenes',
+  RegimenesFiscales: 'Regímenes',
+  Productos: 'Productos',
+  Unidades: 'Unidades',
+  Monedas: 'Monedas',
+  LugaresExpedicion: 'Lugares de expedición',
+}
+
 function Cifra({ valor, etiqueta, tono = 'normal' }: { valor: string; etiqueta: string; tono?: 'normal' | 'alerta' }) {
   return (
     <div className={cx.panelChico}>
@@ -72,6 +86,9 @@ export default function Isyconta({
   const [cfdis, setCfdis] = useState<SondaCfdis | null>(null)
   const [buscando, setBuscando] = useState(false)
 
+  // Buscador de clientes: la lista crece y la casa pidió poder buscarlos.
+  const [buscaCliente, setBuscaCliente] = useState('')
+
   // Una sola vez al montar. `fuente` NO va en las dependencias: con el valor por
   // omisión (`() => estadoContaDigital(sb)`) es una función nueva en cada
   // render, así que ponerla ahí re-dispara el efecto sin parar y el `vivo` del
@@ -102,6 +119,17 @@ export default function Isyconta({
 
   const emisor = estado?.emisor
   const sinCreditos = emisor?.creditos != null && emisor.creditos <= 5
+
+  const sinAcentos = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+  const clientes = estado?.clientes ?? []
+  const q = sinAcentos(buscaCliente.trim())
+  const clientesFiltrados = q
+    ? clientes.filter((c) =>
+        sinAcentos(c.razonSocial ?? '').includes(q) ||
+        sinAcentos(c.rfc ?? '').includes(q) ||
+        sinAcentos(c.regimenFiscal ?? '').includes(q))
+    : clientes
+  const catalogos = Object.entries(estado?.catalogos ?? {})
 
   return (
     <div>
@@ -155,12 +183,30 @@ export default function Isyconta({
             </div>
           </Panel>
 
+          {/* Catálogos cargados: señal de que la cuenta está completa. */}
+          {catalogos.length > 0 && (
+            <Panel title="Catálogos de ContaDigital">
+              <div className="flex flex-wrap gap-2">
+                {catalogos.map(([k, n]) => (
+                  <span
+                    key={k}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-sa-green-ink/12 bg-sa-cream-soft px-3 py-1 text-sm"
+                  >
+                    <span className="text-sa-green-ink/70">{NOMBRE_CATALOGO[k] ?? k}</span>
+                    <span className="font-mono font-semibold text-sa-green-ink">{n}</span>
+                  </span>
+                ))}
+              </div>
+            </Panel>
+          )}
+
           {/* Producto fiscal */}
           <Panel title="Producto fiscal (pan)">
             {estado.producto ? (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
                   <div><p className={cx.label}>Clave SAT</p><p className="text-sa-green-ink font-mono mt-1">{String(estado.producto.claveSat ?? '—')}</p></div>
+                  <div><p className={cx.label}>Unidad</p><p className="text-sa-green-ink font-mono mt-1">{String(estado.producto.fiscal?.ClaveSatUnidad ?? estado.producto.fiscal?.ClaveSATUnidad ?? '—')}</p></div>
                   <div><p className={cx.label}>Id producto</p><p className="text-sa-green-ink font-mono mt-1">{String(estado.producto.id ?? '—')}</p></div>
                   <div className="flex items-center gap-2">
                     <span className={cx.label}>IVA</span>
@@ -169,7 +215,10 @@ export default function Isyconta({
                     </Chip>
                   </div>
                 </div>
-                <ClavesFiscales datos={estado.producto.fiscal ?? {}} />
+                <details>
+                  <summary className={`${cx.label} cursor-pointer`}>Ver detalle fiscal</summary>
+                  <div className="mt-2"><ClavesFiscales datos={estado.producto.fiscal ?? {}} /></div>
+                </details>
                 {!estado.producto.tasaCero && (
                   <p className="text-xs text-sa-green-ink/70">
                     Si dice «Exento», corrígelo en <b>Facturación → Producto fiscal — Tasa 0%</b>.
@@ -181,33 +230,61 @@ export default function Isyconta({
             )}
           </Panel>
 
-          {/* Clientes */}
-          <Panel title={`Clientes en ContaDigital (${estado.clientes?.length ?? 0})`}>
-            {estado.clientes && estado.clientes.length > 0 ? (
-              <div className={cx.tableWrap}>
-                <table className={cx.table}>
-                  <thead className={cx.thead}>
-                    <tr>
-                      <th className={cx.th}>Razón social</th>
-                      <th className={cx.th}>RFC</th>
-                      <th className={cx.th}>Régimen</th>
-                      <th className={cx.th}>Uso CFDI</th>
-                      <th className={cx.th}>C.P.</th>
-                    </tr>
-                  </thead>
-                  <tbody className={cx.tbody}>
-                    {estado.clientes.map((c) => (
-                      <tr key={c.id} className={cx.tr}>
-                        <td className={cx.td}>{c.razonSocial}</td>
-                        <td className={`${cx.td} font-mono text-xs`}>{c.rfc}</td>
-                        <td className={`${cx.td} font-mono text-xs`}>{c.regimenFiscal ?? '—'}</td>
-                        <td className={`${cx.td} font-mono text-xs`}>{c.usoCFDI ?? '—'}</td>
-                        <td className={`${cx.td} font-mono text-xs`}>{c.cp ?? '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+          {/* Clientes: con buscador, porque la lista crece. */}
+          <Panel title={`Clientes en ContaDigital (${clientes.length})`}>
+            {clientes.length > 0 ? (
+              <>
+                <div className="relative mb-3 max-w-sm">
+                  <input
+                    value={buscaCliente}
+                    onChange={(e) => setBuscaCliente(e.target.value)}
+                    placeholder="Buscar por nombre, RFC o régimen…"
+                    className={cx.input}
+                  />
+                  {buscaCliente && (
+                    <button
+                      onClick={() => setBuscaCliente('')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-sa-green-ink/40 hover:text-sa-green-ink text-lg leading-none"
+                      aria-label="Limpiar búsqueda"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+                {clientesFiltrados.length > 0 ? (
+                  <>
+                    {buscaCliente && (
+                      <p className={`${cx.label} mb-2`}>{clientesFiltrados.length} de {clientes.length}</p>
+                    )}
+                    <div className={`${cx.tableWrap} max-h-[28rem] overflow-y-auto`}>
+                      <table className={cx.table}>
+                        <thead className={cx.thead}>
+                          <tr>
+                            <th className={cx.th}>Razón social</th>
+                            <th className={cx.th}>RFC</th>
+                            <th className={cx.th}>Régimen</th>
+                            <th className={cx.th}>Uso CFDI</th>
+                            <th className={cx.th}>C.P.</th>
+                          </tr>
+                        </thead>
+                        <tbody className={cx.tbody}>
+                          {clientesFiltrados.map((c) => (
+                            <tr key={c.id} className={cx.tr}>
+                              <td className={cx.td}>{c.razonSocial}</td>
+                              <td className={`${cx.td} font-mono text-xs`}>{c.rfc}</td>
+                              <td className={`${cx.td} font-mono text-xs`}>{c.regimenFiscal ?? '—'}</td>
+                              <td className={`${cx.td} font-mono text-xs`}>{c.usoCFDI ?? '—'}</td>
+                              <td className={`${cx.td} font-mono text-xs`}>{c.cp ?? '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                ) : (
+                  <p className={`text-sm ${cx.muted}`}>Ningún cliente coincide con «{buscaCliente}».</p>
+                )}
+              </>
             ) : (
               <p className={`text-sm ${cx.muted}`}>Aún no hay clientes dados de alta.</p>
             )}
