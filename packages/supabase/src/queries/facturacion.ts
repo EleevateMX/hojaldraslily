@@ -260,6 +260,33 @@ async function invocarFn<T>(sb: ClienteLily, fn: string, body: Record<string, un
   return data as T
 }
 
+// ---------------- Producto fiscal (Tasa 0% en ContaDigital) ----------------
+// Dejar el producto genérico de pan (CONTADIGITAL_ID_PRODUCTO) en IVA Tasa 0%,
+// no «Exento». Vive en la Edge Function `contadigital-producto`.
+
+/** Respuesta de leer/corregir el producto genérico de pan en ContaDigital. */
+export interface ProductoFiscal {
+  ok: boolean
+  accion?: string
+  id?: number | null
+  mismoId?: boolean
+  antes?: Record<string, unknown>
+  fiscal?: Record<string, unknown>
+  producto?: Record<string, unknown>
+  aviso?: string
+  error?: { codigo: string; mensaje: string }
+}
+
+/** Lee el producto de pan en ContaDigital (diagnóstico; no cambia nada). */
+export async function revisarProductoFiscal(sb: ClienteLily): Promise<ProductoFiscal> {
+  return invocarFn<ProductoFiscal>(sb, 'contadigital-producto', { accion: 'leer' })
+}
+
+/** Deja el producto de pan en IVA Tasa 0% (no exento) en ContaDigital. */
+export async function ponerProductoTasaCero(sb: ClienteLily): Promise<ProductoFiscal> {
+  return invocarFn<ProductoFiscal>(sb, 'contadigital-producto', { accion: 'tasa_cero' })
+}
+
 // ----------------------- Facturación NOMINATIVA ----------------------------
 // Timbrar un FOLIO de venta a un cliente real (persona física o moral), aparte
 // de la global. Vive en la Edge Function `contadigital-nominativa`.

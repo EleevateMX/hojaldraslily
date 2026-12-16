@@ -12,6 +12,7 @@ import { PageHeader, Loading, ErrorMsg, OkMsg, Panel, Field, Chip, cx } from '..
 import FacturacionCliente from './FacturacionCliente'
 import FacturacionDesglose from './FacturacionDesglose'
 import ResumenGlobalPeriodo from './ResumenGlobalPeriodo'
+import ProductoFiscalTasaCero from './ProductoFiscalTasaCero'
 
 /**
  * Admin → Facturación: la factura GLOBAL con ContaDigital (Isyconta), en tres
@@ -1063,6 +1064,8 @@ export default function Facturacion({
           </div>
         )}
       </div>
+
+      <ProductoFiscalTasaCero />
       </>
       )}
     </div>

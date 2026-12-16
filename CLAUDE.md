@@ -1762,16 +1762,27 @@ libera las notas y la pantalla lo dice (aviso con el UUID). Vive en Admin →
 Facturación → Facturas timbradas → **Cancelar** (confirma en una fila con el aviso
 del SAT). Se mira con `apps/admin/mirar/facturacion.html`.
 
-**PENDIENTE — Tasa 0% vs Exento** (16/12). La casa pide que el CFDI diga **tasa
-0%**, no «exento». Cada renglón YA manda `TasaCero:true, PorcentajeIVA:0` (se ve
+**Tasa 0% vs Exento — BOTÓN para corregir el producto** (16/12, Edge Function
+`contadigital-producto` **v1**, migración `20261216140000`). La casa pide que el
+CFDI diga **tasa 0%**, no «exento». Cada renglón YA manda `TasaCero:true` (se ve
 en `respuesta` de las timbradas), así que el «exento» NO sale del payload: lo
-decide ContaDigital en otro lado —lo más probable, la configuración fiscal del
-**producto genérico 45977** (objeto de impuesto / tipo factor) en su catálogo, o
-un campo que su soporte tiene que nombrar—. No se tocó a ciegas un campo fiscal.
-Falta: confirmar con ContaDigital el lever exacto (producto 45977 a «IVA Tasa 0%,
-objeto 02», o el campo del renglón) y aplicarlo. Desde este contenedor no se puede
-probar contra ContaDigital (sin la API key ni un JWT de gerencia; la base sí llega
-pero la key vive en secrets, no en SQL).
+decide ContaDigital por cómo está dado de alta el **producto genérico de pan
+(45977)** en su catálogo. Como desde este contenedor no se puede tocar ContaDigital
+(ni portal, ni API key, ni JWT de gerencia), se automatizó con un botón:
+**Admin → Facturación → «Producto fiscal — Tasa 0%»** (al fondo de «Factura
+global», gerencia/contabilidad). Dos acciones en la Edge Function `contadigital-
+producto`: **`leer`** (diagnóstico, trae el producto tal cual) y **`tasa_cero`**
+(lo pone en tasa 0% / no-exento y lo vuelve a guardar). La corrección es
+**adaptativa**: toca SOLO las claves fiscales que el producto ya trae (nombres que
+cuadren con exento/tasacero/objetoimp/porcentajeiva) en vez de inventar el esquema,
+y deja antes/después en la tabla **`contadigital_diagnostico`** (`fn_contadigital_
+diagnostico_ultimo`) para verificar sin entrar al portal. Si al guardar ContaDigital
+devolviera un Id distinto al 45977, la pantalla avisa (habría creado otro producto).
+**Pendiente de corrida real**: que la casa dé «Revisar» y «Poner en Tasa 0%» una
+vez; después se confirma con `select datos from contadigital_diagnostico order by
+creado_at desc` y, si el nombre del campo que usa ContaDigital no cuadró con las
+regex, se afina con lo que quedó en esa tabla. Las ya timbradas no cambian (se
+rehacen con Cancelar). Se mira con `apps/admin/mirar/producto-fiscal.html`.
 
 ### 2.14 Cobro con tarjeta por el agente DLL (cola), y el voucher opcional
 
