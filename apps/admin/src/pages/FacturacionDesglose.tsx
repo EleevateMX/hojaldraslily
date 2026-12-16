@@ -130,10 +130,12 @@ export default function FacturacionDesglose({
   return (
     <div className="space-y-4">
       <div className="rounded-sa border border-sa-green-ink/15 bg-sa-cream-soft px-4 py-3 text-sm text-sa-green-ink">
-        <b>Informativo.</b> Aquí ves cuánto entró por cada forma de pago en el periodo. Para timbrar,
-        <b> marca una o varias</b> formas de pago (por ejemplo solo efectivo, o efectivo y transferencia)
-        y súmalas con el botón de abajo: ese importe va al «Monto manual» con las fechas ya puestas.
-        La factura <b>global automática</b> ampara aparte lo de tarjeta (Terminal 1 y 2).
+        <b>Informativo.</b> Aquí ves cuánto entró por cada forma de pago en el periodo.
+        Para la vía normal —<b>folio por folio y por banco, Efectivo incluido</b>— usa
+        <b> Factura global → Por periodo</b> y elige el banco. Este desglose es el atajo para
+        sumar <b>varias</b> formas de pago en un solo monto manual: márcalas y súmalas con el
+        botón de abajo (ese importe va al «Monto manual», sin amparar folios, así que no mezcles
+        el mismo periodo con la vía por banco para no timbrarlo dos veces).
       </div>
 
       <Panel>

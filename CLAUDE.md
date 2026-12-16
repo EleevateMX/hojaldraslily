@@ -1714,6 +1714,29 @@ Serie F Folio 84; periodo mensual (6 folios) → Folio 85. Se mira con
 Ojo fiscal: un periodo que cruce dos meses toma el mes de su inicio para el
 complemento; para la transición lo normal es mensual dentro de un mes.
 
+**Global por PERIODO separada por BANCO, EFECTIVO incluido** (16/12, migración
+`20261216120000`). La casa factura la global del periodo **una por banco** —no
+combinada—: Terminal 1 (Banorte), Terminal 2 (Inbursa), Transferencia **y ahora
+Efectivo**. En «Factura global → Por periodo» se elige el rango (del 7 al 11, del
+1 al 8…) y el banco; se timbra lo cobrado por ESE método en el periodo, **folio
+por folio** (no un bulto), con el total que pone el servidor. Cada banco es su
+propia global con su `FolioOriginal` (`GLOBAL-desde-hasta-EFECTIVO`) y su amparo
+en `facturas_globales_folios` **por método** (`banco='efectivo'`), así que en un
+pago mixto cada método cuenta solo su parte y no se pisan. El efectivo YA no es
+solo el «Monto manual»: tiene su vía propia como los demás bancos; el desglose
+por método se queda como atajo multi-método (sin amparar folios — no mezclar el
+mismo periodo por las dos vías o se timbra dos veces). Tres funciones cambiaron
+(solo cuerpo, misma firma): `fn_facturacion_periodo_banco` acepta `'efectivo'`;
+`fn_facturacion_resumen_por_banco` muestra su renglón y vuelve el «facturado»
+**por método** (antes era a nivel folio: timbrar el efectivo de un folio mixto
+habría marcado su tarjeta como facturada); y `fn_facturacion_resumen_periodo` se
+calcula a nivel PARTE (incluye efectivo) para que el encabezado reconcilie con la
+tabla por banco. Edge Function `contadigital-facturar` **v20** (permite el banco
+`efectivo`). Verificado contra la base: 7–11 dic → efectivo **$35,640** en 72
+folios (tarjeta/Inbursa/transferencia ya timbrados, 0 del efectivo marcado por
+error); 1–8 dic → efectivo **$38,985**. Se mira con
+`apps/admin/mirar/resumen-global.html` (banco activo «efectivo»).
+
 ### 2.14 Cobro con tarjeta por el agente DLL (cola), y el voucher opcional
 
 La casa se fue por el camino **certificado** de Banorte: el DLL `PINPAD.TPV`

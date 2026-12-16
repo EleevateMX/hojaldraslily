@@ -98,11 +98,13 @@ function folioEsperado(sub: SubModo, fecha: string, desde: string, hasta: string
   return `GLOBAL-MANUAL-${soloDigitos(desde)}-${soloDigitos(hasta)}`
 }
 
-/** Los tres bancos que se timbran por separado, en el orden de la casa. */
+/** Los bancos que se timbran por separado, en el orden de la casa. El efectivo
+ *  es uno más: se ve y se timbra por periodo, folio por folio, como los demás. */
 const BANCOS = [
   ['tarjeta', 'Terminal 1 · Banorte'],
   ['inbursa', 'Terminal 2 · Inbursa'],
   ['transferencia', 'Transferencia'],
+  ['efectivo', 'Efectivo'],
 ] as const
 type Banco = (typeof BANCOS)[number][0]
 
@@ -532,10 +534,16 @@ export default function Facturacion({
           <b>Monto manual (transición).</b> Aquí el importe lo escribe la contadora; no sale de las ventas
           registradas. Úsalo mientras el sistema entra en operación. Queda marcado como «manual» en el historial.
         </div>
+      ) : sub === 'periodo' ? (
+        <p className={`text-xs ${cx.muted}`}>
+          Se timbra <b>una global por banco</b>. Elige abajo el banco —Terminal 1, Terminal 2,
+          Transferencia o <b>Efectivo</b>— y se timbra lo cobrado por ese método en el periodo, folio por folio.
+          En un pago mixto, cada método cuenta solo su parte.
+        </p>
       ) : (
         <p className={`text-xs ${cx.muted}`}>
-          La factura global ampara <b>solo lo cobrado con tarjeta</b> (Banorte e Inbursa); el efectivo no se declara aquí.
-          En un pago mixto cuenta solo la parte de tarjeta, y un folio pagado todo en efectivo no entra.
+          La factura global del día ampara <b>tarjeta, Inbursa y transferencia</b>. Para timbrar el <b>efectivo</b>,
+          usa <b>Por periodo</b> y elige el banco «Efectivo».
         </p>
       )}
 
@@ -791,7 +799,7 @@ export default function Facturacion({
               {/* Los folios que ampara (cobrados con tarjeta). */}
               <details>
                 <summary className={`${cx.label} cursor-pointer`}>
-                  Ampara {sub === 'dia' ? ventas.length : ventasPeriodo.length} folios cobrados con tarjeta (ver)
+                  Ampara {sub === 'dia' ? ventas.length : ventasPeriodo.length} folios cobrados con {sub === 'periodo' ? bancoLabel : 'tarjeta'} (ver)
                 </summary>
                 <div className={`${cx.tableWrap} mt-2`}>
                   <table className={cx.table}>
