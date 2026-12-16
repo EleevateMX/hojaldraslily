@@ -213,7 +213,10 @@ Deno.serve(async (req) => {
         Productos: [{
           IdProducto: cfg.idProducto, IdUM: cfg.idUm,
           Cantidad: 1, Precio: total, Descuento: 0,
-          PorcentajeIVA: 0, IVA: 0, TasaCero: true,
+          // TASA 0% (gravado a 0), NO exento. ContaDigital trata `TasaCero: true`
+          // como EXENTO (comprobado en el XML de la global); con `false` +
+          // `PorcentajeIVA: 0` emite el traslado a Tasa 0.000000 (TipoFactor="Tasa").
+          PorcentajeIVA: 0, IVA: 0, TasaCero: false,
           TasaIEPS: 0, ImporteIEPS: 0,
           BaseRetIVA: 0, TipoRetIVA: 0, RetIVA: 0, TasaISR: 0, RetISR: 0,
           Importe: total, Total: total,

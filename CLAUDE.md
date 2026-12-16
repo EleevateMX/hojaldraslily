@@ -1815,8 +1815,9 @@ con `PorcentajeIVA: 0` (gravado a 0%), para que emita el traslado de IVA a
 producto se queda como diagnóstico. **Pendiente de confirmar con UN timbrado real
 nuevo**: timbrar una global chica y bajar su XML (mismo pg_net) para ver que
 `TipoFactor` ya sea `Tasa`; si ContaDigital necesitara otra combinación, se afina.
-**OJO: `contadigital-nominativa` tiene el MISMO `TasaCero: true`** (saldría exento
-también) — falta aplicarle el mismo cambio.
+`contadigital-nominativa` **v9** lleva el mismo cambio (usa el mismo producto
+genérico), así que las dos facturaciones —global y nominativa, todos sus
+renglones— salen a tasa 0.
 
 ### 2.14 Cobro con tarjeta por el agente DLL (cola), y el voucher opcional
 
