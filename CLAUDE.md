@@ -402,6 +402,19 @@ inventario y el corte sigue siendo `fn_encargo_cobrar`. `empacado_at` es una
 fecha y no un "sí" por la misma razón que `contado_at`: un dato sin fecha no
 se puede creer.
 
+**Un encargo PAGADO todavía se empaca** (16/12, `20261216160000`).
+`fn_encargo_empacar` rechazaba todo lo que no fuera `apartado` —«El encargo #%
+está %, ya no se empaca.»— confundiendo **pagado con entregado**: un `pagado`
+es «pagado · pendiente de entrega», sigue en la mesa de empaque esperando que
+alguien corte los paquetes. Era el reclamo de la casa (video 16/12): tocar «Ya
+está empacado» en un encargo pagado tiraba el aviso y no se marcaba ni en
+Empaque ni en la caja. Ahora empaca `apartado` **y** `pagado` (solo
+`entregado`/`cancelado`/`no_vino` quedan fuera, que ya no están en la tienda) —
+misma distinción que `fn_encargo_editar_datos`/`fn_encargo_eliminar`. El índice
+`encargos_por_empacar_idx` se recreó con el mismo criterio. La caja (Encargos)
+ya pinta la pastilla «Empacado» desde `empacado_at` y recarga al abrir la
+pestaña, así que con la función arreglada se ve empacado ahí sin tocar nada más.
+
 ### 2.1 Costeos manda el CATÁLOGO — ya no la existencia
 
 `apps/costos` (un solo `index.html`, sin build) guarda TODO en una fila de
