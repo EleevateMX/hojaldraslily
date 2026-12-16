@@ -2,10 +2,14 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Pantalla táctil de estación: se bloquea el zoom accidental (pellizco de
+         dos dedos o algo tocando la pantalla) con maximum-scale=1 y
+         user-scalable=no; el doble toque lo quita `touch-action: manipulation`
+         del index.css. Así la pantalla no se amplía sola durante el horneo. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Hojaldras Lily — Horno</title>
-    <script type="module" crossorigin src="/hojaldraslily/app/horno/assets/index-CcTqpXuo.js"></script>
-    <link rel="stylesheet" crossorigin href="/hojaldraslily/app/horno/assets/index-kJIHxCnZ.css">
+    <script type="module" crossorigin src="/hojaldraslily/app/horno/assets/index-D2Qr0BPc.js"></script>
+    <link rel="stylesheet" crossorigin href="/hojaldraslily/app/horno/assets/index-BZmpSZEy.css">
     <link rel="manifest" href="/hojaldraslily/app/horno/manifest.webmanifest">
     <meta name="theme-color" content="#D81B4A">
     <link rel="apple-touch-icon" href="/hojaldraslily/app/horno/icono-512.png">

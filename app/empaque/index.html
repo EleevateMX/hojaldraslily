@@ -2,10 +2,14 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Pantalla táctil de estación: se bloquea el zoom accidental (pellizco de
+         dos dedos o algo tocando la pantalla) con maximum-scale=1 y
+         user-scalable=no; el doble toque lo quita `touch-action: manipulation`
+         del index.css. Así la pantalla no se amplía sola al empacar. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Hojaldras Lily — Empaque</title>
-    <script type="module" crossorigin src="/hojaldraslily/app/empaque/assets/index-BEGqXlXW.js"></script>
-    <link rel="stylesheet" crossorigin href="/hojaldraslily/app/empaque/assets/index-BIhpzSCn.css">
+    <script type="module" crossorigin src="/hojaldraslily/app/empaque/assets/index-11Lf7UC-.js"></script>
+    <link rel="stylesheet" crossorigin href="/hojaldraslily/app/empaque/assets/index-CSKsnq9j.css">
     <link rel="manifest" href="/hojaldraslily/app/empaque/manifest.webmanifest">
     <meta name="theme-color" content="#D81B4A">
     <link rel="apple-touch-icon" href="/hojaldraslily/app/empaque/icono-512.png">
