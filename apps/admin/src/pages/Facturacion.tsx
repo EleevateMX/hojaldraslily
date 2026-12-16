@@ -4,7 +4,7 @@ import {
   ventasDelDia, ventasDelPeriodo, facturasListar, detalleDeFactura,
   timbrarGlobal, timbrarPeriodo, timbrarManual, timbrarPrefactura, cancelarFacturaGlobal,
   type VentaDelDia, type VentaDelPeriodo, type FacturaGlobal,
-  type ResultadoTimbrado, type PeriodicidadGlobal, type DetalleFactura,
+  type ResultadoTimbrado, type PeriodicidadGlobal, type DetalleFactura, type ResultadoCancelacion,
 } from '@lily/supabase'
 import { mxn, mensajeDeError } from '@lily/utils'
 import { periodoCobertura, type CoberturaPeriodo } from '@lily/supabase'
@@ -309,7 +309,7 @@ export default function Facturacion({
   alTimbrarPeriodo = (a: { desde: string; hasta: string; periodicidad?: PeriodicidadGlobal } & OpcionesTimbrado) => timbrarPeriodo(sb, a),
   alTimbrarManual = (a: { desde: string; hasta: string; total: number; periodicidad?: PeriodicidadGlobal } & OpcionesTimbrado) => timbrarManual(sb, a),
   alTimbrarPrefactura = (id: string) => timbrarPrefactura(sb, id),
-  alCancelar = (id: string) => cancelarFacturaGlobal(sb, id),
+  alCancelar = (a: { id: string; motivo?: string; folioSustitucion?: string; soloLiberar?: boolean }) => cancelarFacturaGlobal(sb, a),
   fuenteDetalle = (id: string) => detalleDeFactura(sb, id),
   fuenteCobertura = (d: string, h: string) => periodoCobertura(sb, d, h),
 }: {
@@ -322,7 +322,7 @@ export default function Facturacion({
   alTimbrarPeriodo?: (a: { desde: string; hasta: string; periodicidad?: PeriodicidadGlobal } & OpcionesTimbrado) => Promise<ResultadoTimbrado>
   alTimbrarManual?: (a: { desde: string; hasta: string; total: number; periodicidad?: PeriodicidadGlobal } & OpcionesTimbrado) => Promise<ResultadoTimbrado>
   alTimbrarPrefactura?: (id: string) => Promise<ResultadoTimbrado>
-  alCancelar?: (id: string) => Promise<number>
+  alCancelar?: (a: { id: string; motivo?: string; folioSustitucion?: string; soloLiberar?: boolean }) => Promise<ResultadoCancelacion>
 } = {}) {
   // Global (a público en general), nominativa (a un cliente) o el desglose
   // informativo por método (para que contabilidad vea qué timbrar).
@@ -472,18 +472,29 @@ export default function Facturacion({
   const [detalleId, setDetalleId] = useState<string | null>(null)
   const [detalle, setDetalle] = useState<DetalleFactura | null>(null)
   const [cargandoDetalle, setCargandoDetalle] = useState(false)
-  // Qué factura se está confirmando para cancelar (y liberar sus folios).
+  // Qué factura se está confirmando para cancelar, y con qué motivo del SAT.
   const [confirmarCancel, setConfirmarCancel] = useState<string | null>(null)
+  const [motivoCancel, setMotivoCancel] = useState('02')
+  const [sustitucionCancel, setSustitucionCancel] = useState('')
 
-  // Cancela una factura EN EL SISTEMA y libera sus folios para rehacer la
-  // global. No cancela ante el SAT —eso se hace en ContaDigital—.
-  async function cancelar(id: string) {
+  // Cancela una factura: si está timbrada, el CFDI en ContaDigital (con su
+  // motivo del SAT) y, si confirma, libera sus folios; `soloLiberar` salta
+  // ContaDigital (ya se canceló en el portal) y solo libera.
+  async function cancelar(id: string, opts: { motivo?: string; folioSustitucion?: string; soloLiberar?: boolean }) {
     setTimbrando(true); setError(null); setOk(null); setAviso(null)
     try {
-      const n = await alCancelar(id)
-      setConfirmarCancel(null)
-      setOk(`Factura cancelada en el sistema. Se liberaron ${n} folio${n === 1 ? '' : 's'} para rehacer la global. Si ya estaba timbrada, cancélala también en ContaDigital ante el SAT.`)
-      await cargar()
+      const r = await alCancelar({ id, ...opts })
+      if (r.ok) {
+        setConfirmarCancel(null)
+        const n = r.folios_liberados ?? 0
+        const folios = `${n} folio${n === 1 ? '' : 's'}`
+        setOk(r.soloLocal
+          ? `Se liberaron ${folios} en el sistema. El CFDI se cancela en ContaDigital ante el SAT.`
+          : `Factura cancelada en ContaDigital y ${folios} liberados para rehacer la global.`)
+        await cargar()
+      } else {
+        setAviso(r.error?.mensaje ?? 'ContaDigital no confirmó la cancelación; no se liberaron folios.')
+      }
     } catch (e) {
       setError(mensajeDeError(e))
     } finally {
@@ -1017,7 +1028,7 @@ export default function Facturacion({
                           {f.estatus !== 'cancelada' && (
                             <button
                               className="rounded-sa px-3 py-1.5 text-sm border border-sa-green-deep/40 text-sa-green-deep hover:bg-sa-green-deep/5"
-                              onClick={() => { setConfirmarCancel(f.id); setDetalleId(null) }}
+                              onClick={() => { setConfirmarCancel(f.id); setDetalleId(null); setMotivoCancel('02'); setSustitucionCancel('') }}
                             >
                               Cancelar
                             </button>
@@ -1037,22 +1048,72 @@ export default function Facturacion({
                     {confirmarCancel === f.id && (
                       <tr>
                         <td className="p-0" colSpan={7}>
-                          <div className="px-4 py-3 bg-sa-green-deep/5 border-l-4 border-sa-green-deep">
-                            <p className="text-sm font-semibold text-sa-green-ink mb-1">
+                          <div className="px-4 py-3 bg-sa-green-deep/5 border-l-4 border-sa-green-deep space-y-3">
+                            <p className="text-sm font-semibold text-sa-green-ink">
                               ¿Cancelar esta factura y devolver sus folios?
                             </p>
-                            <p className="text-xs text-sa-green-ink/70 mb-3">
-                              La marca <b>cancelada</b> y <b>libera sus notas</b> para rehacer la global correctamente.
-                              {f.uuid && <> Como ya está <b>timbrada</b> (UUID {f.uuid}), primero <b>cancélala en ContaDigital</b> ante el SAT: esto no la cancela ahí, solo la libera aquí.</>}
-                            </p>
-                            <div className="flex flex-wrap gap-2">
-                              <button className={cx.btnPrimary} disabled={timbrando} onClick={() => void cancelar(f.id)}>
-                                {timbrando ? 'Cancelando…' : 'Sí, cancelar y devolver folios'}
-                              </button>
-                              <button className={cx.btnSec} disabled={timbrando} onClick={() => setConfirmarCancel(null)}>
-                                No
-                              </button>
-                            </div>
+                            {f.uuid ? (
+                              <>
+                                <p className="text-xs text-sa-green-ink/70">
+                                  Se <b>cancela el CFDI en ContaDigital</b> (ante el SAT, UUID {f.uuid}) y, <b>solo si confirma</b>,
+                                  se liberan sus folios para rehacer la global. Elige el motivo del SAT:
+                                </p>
+                                <div className="flex flex-wrap items-end gap-3">
+                                  <Field label="Motivo de la cancelación (SAT)">
+                                    <select value={motivoCancel} onChange={(e) => setMotivoCancel(e.target.value)} className={cx.input}>
+                                      <option value="02">02 · Comprobante con errores sin relación</option>
+                                      <option value="03">03 · No se llevó a cabo la operación</option>
+                                      <option value="04">04 · Operación nominativa de una global</option>
+                                      <option value="01">01 · Con errores, con relación (lo sustituye otra)</option>
+                                    </select>
+                                  </Field>
+                                  {motivoCancel === '01' && (
+                                    <Field label="UUID de la factura que la sustituye">
+                                      <input
+                                        type="text" value={sustitucionCancel}
+                                        onChange={(e) => setSustitucionCancel(e.target.value)}
+                                        placeholder="UUID del CFDI nuevo" className={cx.input} style={{ minWidth: '22rem' }}
+                                      />
+                                    </Field>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    className={cx.btnPrimary}
+                                    disabled={timbrando || (motivoCancel === '01' && !sustitucionCancel.trim())}
+                                    onClick={() => void cancelar(f.id, { motivo: motivoCancel, folioSustitucion: sustitucionCancel.trim() || undefined })}
+                                  >
+                                    {timbrando ? 'Cancelando…' : 'Cancelar en ContaDigital y devolver folios'}
+                                  </button>
+                                  <button className={cx.btnSec} disabled={timbrando} onClick={() => setConfirmarCancel(null)}>
+                                    No
+                                  </button>
+                                  <button
+                                    className={`text-xs ${cx.muted} underline ml-1`}
+                                    disabled={timbrando}
+                                    title="Úsalo solo si YA cancelaste esta factura en el portal de ContaDigital. No la cancela ante el SAT; solo suelta los folios."
+                                    onClick={() => void cancelar(f.id, { soloLiberar: true })}
+                                  >
+                                    Solo liberar folios (ya la cancelé en ContaDigital)
+                                  </button>
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <p className="text-xs text-sa-green-ink/70">
+                                  No está timbrada (es {f.estatus === 'pendiente' ? 'una prefactura' : 'un intento con error'}): no hay CFDI que
+                                  cancelar en el SAT. Solo se marca <b>cancelada</b> y se liberan sus folios.
+                                </p>
+                                <div className="flex flex-wrap gap-2">
+                                  <button className={cx.btnPrimary} disabled={timbrando} onClick={() => void cancelar(f.id, { soloLiberar: true })}>
+                                    {timbrando ? 'Liberando…' : 'Sí, liberar folios'}
+                                  </button>
+                                  <button className={cx.btnSec} disabled={timbrando} onClick={() => setConfirmarCancel(null)}>
+                                    No
+                                  </button>
+                                </div>
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>

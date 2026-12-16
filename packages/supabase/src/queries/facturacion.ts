@@ -158,15 +158,35 @@ export async function detalleDeFactura(sb: ClienteLily, id: string): Promise<Det
   return await rpc<DetalleFactura>(sb, 'fn_factura_detalle', { p_id: id })
 }
 
+/** Resultado de cancelar una global (en ContaDigital y/o liberar sus folios). */
+export interface ResultadoCancelacion {
+  ok: boolean
+  folios_liberados?: number
+  /** true = solo se liberó en el sistema (no se tocó ContaDigital). */
+  soloLocal?: boolean
+  yaCancelada?: boolean
+  cancelacion?: unknown
+  error?: { codigo: string; mensaje: string }
+}
+
 /**
- * Cancela una factura global EN EL SISTEMA y libera sus folios (borra su amparo),
- * para rehacer la global. Devuelve cuántos folios liberó. OJO: no cancela ante
- * el SAT —un CFDI timbrado se cancela en el portal de ContaDigital—; esto solo
- * libera las notas y marca la fila cancelada. Solo gerencia o contabilidad.
+ * Cancela una factura global. Si está timbrada, **cancela el CFDI en
+ * ContaDigital** (ante el SAT) con el `motivo` del SAT (01 sustitución —exige
+ * `folioSustitucion`—, 02, 03, 04) y SOLO si ContaDigital confirma libera sus
+ * folios para rehacer la global. `soloLiberar` salta ContaDigital (ya se canceló
+ * en el portal): solo libera las notas. Sin timbrar, solo libera. El timbrado y
+ * la liberación viven en la Edge Function `contadigital-cancelar`.
  */
-export async function cancelarFacturaGlobal(sb: ClienteLily, id: string): Promise<number> {
-  const r = await rpc<{ folios_liberados: number }[] | null>(sb, 'fn_cancelar_factura_global', { p_id: id })
-  return r?.[0]?.folios_liberados ?? 0
+export async function cancelarFacturaGlobal(
+  sb: ClienteLily,
+  a: { id: string; motivo?: string; folioSustitucion?: string; soloLiberar?: boolean },
+): Promise<ResultadoCancelacion> {
+  return invocarFn<ResultadoCancelacion>(sb, 'contadigital-cancelar', {
+    factura_id: a.id,
+    motivo: a.motivo,
+    folio_sustitucion: a.folioSustitucion,
+    solo_liberar: a.soloLiberar,
+  })
 }
 
 export interface ResultadoTimbrado {

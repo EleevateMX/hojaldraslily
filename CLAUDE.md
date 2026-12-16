@@ -1750,17 +1750,37 @@ manual sigue efectivo por omisión. La pantalla muestra bajo el selector de banc
 qué forma se usará. **Ojo: cambia el CFDI; verificar con un timbrado real** (la
 respuesta hace eco de `FormaDePago`, así que se comprueba leyendo la fila).
 
-**Cancelar una global y DEVOLVER sus folios** (16/12, migración
-`20261216130000`, `fn_cancelar_factura_global(id)`). La casa lo pidió para
-rehacer una global mal hecha. Es barato porque lo que hace facturable un folio es
-NO estar amparado: la función marca la fila `cancelada` y **borra su amparo** en
-`facturas_globales_folios` → los folios vuelven a `fn_facturacion_periodo_banco` y
-se re-timbran (el fix del FolioOriginal les pone `-R` para no chocar). Gerencia o
-contabilidad; idempotente. **NO cancela ante el SAT**: un CFDI timbrado se cancela
-en el portal de ContaDigital (la API no expone cancelación aquí); la función solo
-libera las notas y la pantalla lo dice (aviso con el UUID). Vive en Admin →
-Facturación → Facturas timbradas → **Cancelar** (confirma en una fila con el aviso
-del SAT). Se mira con `apps/admin/mirar/facturacion.html`.
+**Cancelar una global: EN CONTADIGITAL (SAT) y devolver sus folios** (16/12,
+migraciones `20261216130000` + `20261216150000`, `fn_cancelar_factura_global(id)`;
+Edge Function **`contadigital-cancelar` v1**). La casa lo pidió para rehacer una
+global mal hecha. Dos piezas:
+- **Liberar folios** es barato porque lo que hace facturable un folio es NO estar
+  amparado: `fn_cancelar_factura_global` marca la fila `cancelada` y **borra su
+  amparo** en `facturas_globales_folios` → los folios vuelven a
+  `fn_facturacion_periodo_banco` y se re-timbran (el fix del FolioOriginal les
+  pone `-R` para no chocar). Idempotente; la puede llamar gerencia/contabilidad o
+  el **service_role** (para que la Edge Function la llame tras confirmar).
+- **Cancelar el CFDI ante el SAT** lo hace la Edge Function `contadigital-cancelar`
+  (helper `cancelarCfdi` → `POST /cfdi/cancelar.json`). El contador elige el
+  **motivo del SAT** desde el módulo (01 sustitución —exige el UUID que la
+  sustituye—, 02 errores sin relación, 03 no se llevó a cabo, 04 nominativa de una
+  global). **Orden distribuido seguro**: primero cancela en ContaDigital y SOLO si
+  confirma (sobre con `Codigo 0`) libera los folios; si falla, **no toca nada
+  local** (no suelta folios con el CFDI vivo) y devuelve el error con la respuesta
+  cruda. Deja rastro en `contadigital_diagnostico`. Hay un atajo **«Solo liberar
+  folios»** (`solo_liberar`) para cuando ya se canceló en el portal, y para filas
+  sin timbrar (prefactura/error) solo libera.
+  Vive en Admin → Facturación → Facturas timbradas → **Cancelar** (elige motivo).
+  Se mira con `apps/admin/mirar/facturacion.html`.
+- **OJO — cuerpo/ruta de cancelación NO confirmados**: el manual de ContaDigital
+  no documenta el endpoint de cancelación; `cancelarCfdi` manda la ruta y las
+  claves más probables (Id/UUID/Motivo/FolioSustitucion…) y el éxito se juzga por
+  `Codigo 0`. **Pendiente de una corrida real**: cancelar una (p. ej. las filas en
+  `error`/`pendiente` que no tocan el SAT, o una timbrada de prueba) y revisar
+  `select datos from contadigital_diagnostico where accion='cancelar' order by
+  creado_at desc` para confirmar que la ruta/campos/indicador de éxito cuadran; si
+  no, se afina con lo que quedó ahí. Como lo local solo se mueve con éxito
+  confirmado, un endpoint equivocado no suelta folios de más.
 
 **Tasa 0% vs Exento — BOTÓN para corregir el producto** (16/12, Edge Function
 `contadigital-producto` **v1**, migración `20261216140000`). La casa pide que el
