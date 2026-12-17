@@ -10,6 +10,7 @@ import {
   editarEncargo,
   ordenModificableDeEncargo,
   cobrarEncargo,
+  folioDeOrden,
   registrarAnticipo,
   marcarEncargoDeViaje,
   marcarEncargoEntregado,
@@ -458,18 +459,30 @@ export function Encargos() {
   }
 
   /**
-   * Arma la nota (TicketData) de un encargo cobrado. Si la terminal cobró, su
-   * voucher va PEGADO en la nota (la casa lo fijó así). El folio numérico pinta
-   * «(encargo #N)»; sin folio aún, solo el nombre.
+   * Arma la nota (TicketData) de un encargo cobrado.
+   *
+   * Son DOS folios distintos y no hay que confundirlos (fue el reclamo de la
+   * casa: «los folios salen distintos» con «Cobrar y entregar»):
+   *   - `folioVenta` es el folio de la ORDEN —el que entra al corte y con el que
+   *     se concilia la venta—, y va en «FOLIO #».
+   *   - `folioEncargo` es el folio propio del ENCARGO (su propia secuencia), que
+   *     identifica el apartado; va entre paréntesis como «(encargo #N)».
+   * Antes esta función recibía UN solo número y lo ponía en los dos lados, así
+   * que «Cobrar y entregar» sacaba el folio del encargo (212) como folio de la
+   * venta, cuando la orden era otra (2572): no cuadraba con el corte. El camino
+   * del carrito ya los separaba; esto lo alinea.
+   *
+   * Si la terminal cobró, su voucher va PEGADO en la nota (la casa lo fijó así).
    */
   function notaDeEncargo(
     e: Encargo,
-    folio: number | string,
+    folioVenta: number | string,
+    folioEncargo: number | null,
     metodo: 'efectivo' | 'tarjeta',
     voucher: VoucherTerminal | null = null,
   ): TicketData {
     return {
-      folio,
+      folio: folioVenta,
       fecha: new Date(),
       cajero: empleado?.nombre,
       canal: 'Caja',
@@ -480,10 +493,30 @@ export function Encargos() {
       })),
       anticipo: e.anticipo || undefined,
       clienteNombre:
-        typeof folio === 'number' ? `${e.cliente} (encargo #${folio})` : e.cliente,
+        folioEncargo != null ? `${e.cliente} (encargo #${folioEncargo})` : e.cliente,
       metodoPago: metodo === 'efectivo' ? 'Efectivo' : 'Terminal 1',
       tarjeta: voucher ?? undefined,
     }
+  }
+
+  /**
+   * Lee, DESPUÉS de cobrar, los dos folios de la nota: el de la venta (orden) y
+   * el del encargo. El del encargo se asigna al cobrar, así que el `e` en
+   * memoria (apartado) lo trae en null; por eso se relee de la base.
+   */
+  async function foliosParaNota(
+    e: Encargo,
+    ordenIdConocido?: string | null,
+  ): Promise<{ folioVenta: number | string; folioEncargo: number | null; ordenId: string | null }> {
+    const { data: row } = await sb
+      .from('encargos')
+      .select('folio, orden_id')
+      .eq('id', e.id)
+      .single()
+    const folioEncargo = (row?.folio as number | null) ?? e.folio ?? null
+    const ordenId = ordenIdConocido ?? (row?.orden_id as string | null) ?? null
+    const folioVenta = ordenId ? await folioDeOrden(sb, ordenId) : null
+    return { folioVenta: folioVenta ?? '—', folioEncargo, ordenId }
   }
 
   /**
@@ -494,16 +527,12 @@ export function Encargos() {
   async function cobrarYSacarNota(e: Encargo, metodo: 'efectivo' | 'tarjeta'): Promise<number> {
     const saldo = await cobrarEncargo(sb, e.id, metodo)
     // `fn_encargo_cobrar` dejó el encargo `pagado` con su `orden_id` y `folio`.
-    // Se releen: el folio para la nota, y el orden_id para sacar el ticket POR
-    // LA MISMA VÍA que cualquier venta —la cola de la térmica—, un solo trabajo
-    // confirmado en Admin (antes caía al navegador y salía la tira duplicada).
-    const { data: row } = await sb
-      .from('encargos')
-      .select('folio, orden_id')
-      .eq('id', e.id)
-      .single()
-    const nota = notaDeEncargo(e, (row?.folio as number | null) ?? '—', metodo)
-    await sacarTicket((row?.orden_id as string | null) ?? null, nota)
+    // Se releen los DOS folios (venta y encargo) y el `orden_id` para sacar el
+    // ticket POR LA MISMA VÍA que cualquier venta —la cola de la térmica—, un
+    // solo trabajo confirmado en Admin. El «FOLIO #» del ticket es el de la
+    // VENTA (orden), no el del encargo: así cuadra con el corte.
+    const { folioVenta, folioEncargo, ordenId } = await foliosParaNota(e)
+    await sacarTicket(ordenId, notaDeEncargo(e, folioVenta, folioEncargo, metodo))
     return saldo
   }
 
@@ -570,7 +599,9 @@ export function Encargos() {
           return
         }
         if (r.via === 'pinpad') {
-          await sacarTicket(r.ordenId, notaDeEncargo(e, r.folio ?? '—', 'tarjeta', r.voucher))
+          // r.folio YA es el folio de la venta (orden); el del encargo se relee.
+          const { folioEncargo } = await foliosParaNota(e, r.ordenId)
+          await sacarTicket(r.ordenId, notaDeEncargo(e, r.folio ?? '—', folioEncargo, 'tarjeta', r.voucher))
           setCobroDirecto(null)
           setError(null)
           setAviso(`Cobrado con terminal a ${e.cliente}. Entró al corte del turno.`)
@@ -620,8 +651,10 @@ export function Encargos() {
           return
         }
         if (r.via === 'pinpad') {
+          // r.folio YA es el folio de la venta (orden); el del encargo se relee.
+          const { folioEncargo } = await foliosParaNota(e, r.ordenId)
           await marcarEncargoEntregado(sb, e.id)
-          await sacarTicket(r.ordenId, notaDeEncargo(e, r.folio ?? '—', 'tarjeta', r.voucher))
+          await sacarTicket(r.ordenId, notaDeEncargo(e, r.folio ?? '—', folioEncargo, 'tarjeta', r.voucher))
           setEntregarRapido(null)
           setError(null)
           setAviso(`Cobrado con terminal y entregado a ${e.cliente}. Pasó al historial.`)

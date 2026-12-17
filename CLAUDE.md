@@ -1507,6 +1507,20 @@ menú y no se puede armar en el carrito, se cobra directo en la tarjeta
 (`cobrarDirecto` → `cobrarEncargo` + nota por el navegador). Todo frontend, sin
 tocar la base.
 
+**El FOLIO del ticket de un encargo es el de la VENTA, no el del encargo**
+(17/12). Un encargo tiene DOS folios de secuencias distintas: `encargos.folio`
+(su propia numeración, p. ej. #212) y `ordenes.folio` (la venta, la que entra al
+corte, p. ej. #2572). La nota debe mostrar el de la VENTA en «FOLIO #» —para que
+cuadre con el corte— y el del encargo entre paréntesis como «(encargo #N)». El
+camino del carrito (`Cobro.tsx`) ya lo hacía bien (lee `folioDeOrden`), pero
+**«Cobrar y entregar»** (`cobrarYEntregar`/`cobrarYSacarNota`/`cobrarDirecto` en
+`Encargos.tsx`) ponía el folio del ENCARGO (212) en los dos lados, así que el
+ticket no cuadraba con la venta real (2572) —el reclamo de la casa: «los folios
+salen distintos»—. Arreglo: `notaDeEncargo(e, folioVenta, folioEncargo, …)` ya
+recibe los DOS, y `foliosParaNota` los relee después de cobrar (el del encargo se
+asigna al cobrar, así que el `e` apartado lo trae en null). Todo frontend; el
+agente no cambió (el folio viaja en el `TicketData`).
+
 ### 2.12 Cancelar y modificar una venta (del turno, con PIN de gerencia)
 
 La casa lo pidió: con el cliente todavía en el mostrador, a veces hay que
@@ -1922,6 +1936,19 @@ la caja pregunta «¿Imprimir voucher?» tras la venta con tarjeta), **siempre**
 primeros la nota NO lleva el voucher embebido (solo una `Ref.` corta), así no
 se imprime dos veces. La **razón social y el RFC** van chicos (FontB en
 térmica): son secundarios al logo.
+
+**El voucher EMBEBIDO en la nota va chico y apretado** (17/12, agente de caja
+**1.1.14**). La casa pidió gastar menos papel. El voucher que la nota embebe
+(`armarTicket` en `@lily/ui/papel`, modo `'nota'`) pasó a **FontB** y se le
+quitaron los renglones en blanco de sobra (el doble salto antes de la raya de
+firma, el blanco antes de «resultado»), quedando en el mismo orden que el
+voucher del navegador (`ticketHTML`). **NO se tocó el contenido** que la matriz
+de certificación de Banorte exige —tipo de operación (VENTA), leyenda de
+validación y «RESULTADO DE LA TRANSACCION» rotulado—, solo el espaciado y el
+tamaño. Como vive en `@lily/ui`, el **agente de caja se re-empaquetó** (`node
+apps/agente-caja/empaquetar.mjs`, `dist/` versionado) y subió de versión para
+que las PCs lo tomen solas desde `main` (§2.11). El voucher SUELTO (`armarVoucher`)
+no cambió: es la copia de certificación completa.
 
 **El voucher suelto sale por la TÉRMICA (cola), no por el navegador** (9/11,
 migración `20261109130000`). Antes `imprimirVoucherBanorte` iba por
