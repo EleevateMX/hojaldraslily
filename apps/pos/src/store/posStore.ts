@@ -48,6 +48,13 @@ export interface EncargoEnCarrito {
   folio: number | null
   cliente: string
   anticipo: number
+  /**
+   * `true` cuando entró por «Cobrar y entregar»: se cobra por el carrito como
+   * cualquier encargo, pero al terminar se marca ENTREGADO (pasa al historial),
+   * para no tener que darle «Entregar» aparte. `false`/undefined = «Cobrar» a
+   * secas, que lo deja «pagado · pendiente de entrega».
+   */
+  entregar?: boolean
 }
 
 /** Descuento manual (autorización de caja) — se suma al `descuento` de la orden. */

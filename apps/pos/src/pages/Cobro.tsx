@@ -7,6 +7,7 @@ import {
   cobrarOrden,
   cobrarOrdenMixto,
   entregarEncargoConVenta,
+  marcarEncargoEntregado,
   cobrarModificacion,
   folioDeOrden,
 } from '@lily/supabase'
@@ -633,6 +634,14 @@ export function Cobro() {
       // El voucher de la terminal ya va embebido en la nota (pegado), así que
       // no sale aparte ni se pregunta: la casa lo fijó así (15/12).
       await sacarTicket(ordenId, armarDatosDelTicket(folio, voucher))
+
+      // «Cobrar y entregar»: el encargo se cobró por el carrito igual que
+      // «Cobrar»; lo único extra es marcarlo ENTREGADO para no tener que darle
+      // «Entregar» aparte. La venta YA quedó registrada, así que si este paso
+      // fallara no se bloquea la caja —se puede entregar a mano desde Encargos—.
+      if (encargo?.entregar) {
+        try { await marcarEncargoEntregado(sb, encargo.id) } catch { /* se entrega a mano */ }
+      }
 
       limpiarOrden()
       navigate('/', { replace: true })

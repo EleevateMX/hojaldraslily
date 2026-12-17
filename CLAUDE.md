@@ -1507,19 +1507,28 @@ menú y no se puede armar en el carrito, se cobra directo en la tarjeta
 (`cobrarDirecto` → `cobrarEncargo` + nota por el navegador). Todo frontend, sin
 tocar la base.
 
-**El FOLIO del ticket de un encargo es el de la VENTA, no el del encargo**
-(17/12). Un encargo tiene DOS folios de secuencias distintas: `encargos.folio`
-(su propia numeración, p. ej. #212) y `ordenes.folio` (la venta, la que entra al
-corte, p. ej. #2572). La nota debe mostrar el de la VENTA en «FOLIO #» —para que
-cuadre con el corte— y el del encargo entre paréntesis como «(encargo #N)». El
-camino del carrito (`Cobro.tsx`) ya lo hacía bien (lee `folioDeOrden`), pero
-**«Cobrar y entregar»** (`cobrarYEntregar`/`cobrarYSacarNota`/`cobrarDirecto` en
-`Encargos.tsx`) ponía el folio del ENCARGO (212) en los dos lados, así que el
-ticket no cuadraba con la venta real (2572) —el reclamo de la casa: «los folios
-salen distintos»—. Arreglo: `notaDeEncargo(e, folioVenta, folioEncargo, …)` ya
-recibe los DOS, y `foliosParaNota` los relee después de cobrar (el del encargo se
-asigna al cobrar, así que el `e` apartado lo trae en null). Todo frontend; el
-agente no cambió (el folio viaja en el `TicketData`).
+**«Cobrar y entregar» pasa por el CARRITO, igual que «Cobrar»** (17/12). La casa
+lo pidió (audios de Kenny): «Cobrar y entregar» cobraba directo con un cuadrito
+(efectivo/terminal) y NO pasaba por el carrito, así que si el cliente se llevaba
+algo de más había que sacar OTRA nota. Ahora el botón hace lo MISMO que «Cobrar»
+—`llevarAlCarrito(e, { entregar: true })`: manda el encargo al carrito ya
+precargado, donde se elige efectivo/terminal/mixto, se agrega lo que lleve de más
+y la nota sale al cubrir el total— y la ÚNICA diferencia es que al terminar
+**marca entregado** (pasa al historial), para no darle «Entregar» aparte
+(`Cobro.tsx`: `if (encargo?.entregar) marcarEncargoEntregado`). «Cobrar» sigue
+dejándolo «pagado · pendiente de entrega» (recoger otro día). El flag viaja en
+`EncargoEnCarrito.entregar`. Se quitó el cuadrito (`entregarRapido`); el cobro
+directo `cobrarYEntregar` quedó solo como **respaldo** para cuando un renglón del
+encargo ya salió del menú y no se puede armar en el carrito (`directoEntrega`).
+
+De paso se arregló el **folio** del respaldo directo: un encargo tiene DOS folios
+de secuencias distintas —`encargos.folio` (p. ej. #212) y `ordenes.folio` (la
+venta, la del corte, p. ej. #2572)—; la nota muestra el de la VENTA en «FOLIO #»
+y el del encargo en «(encargo #N)». El camino del carrito ya lo hacía bien (lee
+`folioDeOrden`); el directo ponía el del encargo en los dos lados (el reclamo
+«los folios salen distintos»). Arreglo: `notaDeEncargo(e, folioVenta,
+folioEncargo, …)` recibe los DOS y `foliosParaNota` los relee tras cobrar. Todo
+frontend; el agente no cambió (el folio viaja en el `TicketData`).
 
 ### 2.12 Cancelar y modificar una venta (del turno, con PIN de gerencia)
 
