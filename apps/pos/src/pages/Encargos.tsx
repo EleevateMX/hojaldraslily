@@ -10,6 +10,7 @@ import {
   editarEncargo,
   ordenModificableDeEncargo,
   cobrarEncargo,
+  folioDeOrden,
   registrarAnticipo,
   marcarEncargoDeViaje,
   marcarEncargoEntregado,
@@ -21,6 +22,7 @@ import {
   listarProductosDelDia,
   listarProductosParaVenta,
   listarOrdenesConTiempo,
+  suscribirProduccion,
   faltaPara,
   horaDeSalida,
   partirNombreDeVenta,
@@ -223,6 +225,9 @@ export function Encargos() {
   // sus renglones ya no está en el menú, se cobra aquí mismo (efectivo o
   // terminal) y la nota sale por el navegador. Guarda a cuál encargo aplica.
   const [cobroDirecto, setCobroDirecto] = useState<string | null>(null)
+  // En ese respaldo, si venía de «Cobrar y entregar», además de cobrar hay que
+  // marcar entregado. Guarda si el cobro directo debe entregar.
+  const [directoEntrega, setDirectoEntrega] = useState(false)
   // El encargo al que se le está recibiendo un anticipo (abre el modal que
   // pregunta cuánto y con qué método). Null = cerrado.
   const [anticipoPara, setAnticipoPara] = useState<Encargo | null>(null)
@@ -235,11 +240,6 @@ export function Encargos() {
   // de gerencia y manda a la caja en modo «Modificando», reusando el camino de
   // modificar una venta. Null = cerrado.
   const [modificando, setModificando] = useState<Encargo | null>(null)
-
-  // El encargo que se va a «Cobrar y entregar» de un jalón: al tocar el botón
-  // se despliegan Efectivo / Terminal, y al elegir se cobra, sale la nota y se
-  // marca entregado (pasa al historial). Guarda a cuál encargo aplica.
-  const [entregarRapido, setEntregarRapido] = useState<string | null>(null)
 
   // El encargo PAGADO que se va a eliminar: devolver pide PIN de gerencia, así
   // que abre el modal de autorización. Null = cerrado. (Uno sin pagar se
@@ -321,6 +321,24 @@ export function Encargos() {
     void listarOrdenesConTiempo(sb).then(setHorno).catch(() => {})
   }, [cargar])
 
+  // En vivo: cuando Empaque marca un encargo como empacado (o cambia la
+  // producción), la caja lo refleja sola —la pastilla «Empacado» aparece sin
+  // reabrir la pestaña—. Es el mismo canal que usan las pantallas de estación.
+  // El poll de respaldo cubre los segundos en que el canal se cae y reconecta
+  // en silencio (CLAUDE.md §2.10).
+  useEffect(() => {
+    const refrescar = () => {
+      void cargar(false)
+      void listarOrdenesConTiempo(sb).then(setHorno).catch(() => {})
+    }
+    const off = suscribirProduccion(sb, refrescar)
+    const t = setInterval(refrescar, 15000)
+    return () => {
+      off()
+      clearInterval(t)
+    }
+  }, [cargar])
+
   useEffect(() => {
     // Se recarga CADA VEZ que se abre la pestaña, no una sola vez. Antes el
     // guardia `historial !== null` lo cargaba al primer toque y nunca mas: un
@@ -393,7 +411,7 @@ export function Encargos() {
    * Si el carrito ya traía algo, se pregunta antes de tirarlo: lo que está
    * armado es el ticket de otro cliente.
    */
-  async function llevarAlCarrito(e: Encargo) {
+  async function llevarAlCarrito(e: Encargo, opts: { entregar?: boolean } = {}) {
     if (
       itemsEnCarrito.length > 0 &&
       !window.confirm('El ticket de la caja ya trae cosas. ¿Se tiran para cobrar este encargo?')
@@ -415,6 +433,7 @@ export function Encargos() {
         // cajera: se ofrece el cobro directo aquí mismo, que no necesita el
         // catálogo (el precio ya está congelado en el encargo).
         setCobroDirecto(e.id)
+        setDirectoEntrega(!!opts.entregar)
         setError(
           `Este encargo tiene renglones que ya no están en el menú (` +
             faltantes.map((f) => f.producto).join(', ') +
@@ -429,6 +448,9 @@ export function Encargos() {
         folio: e.folio,
         cliente: e.cliente,
         anticipo: e.anticipo,
+        // «Cobrar y entregar»: se cobra por el carrito igual que «Cobrar», y al
+        // cubrir el total la caja además lo marca entregado (pasa al historial).
+        entregar: !!opts.entregar,
       })
       navigate('/')
     } catch (err) {
@@ -439,18 +461,30 @@ export function Encargos() {
   }
 
   /**
-   * Arma la nota (TicketData) de un encargo cobrado. Si la terminal cobró, su
-   * voucher va PEGADO en la nota (la casa lo fijó así). El folio numérico pinta
-   * «(encargo #N)»; sin folio aún, solo el nombre.
+   * Arma la nota (TicketData) de un encargo cobrado.
+   *
+   * Son DOS folios distintos y no hay que confundirlos (fue el reclamo de la
+   * casa: «los folios salen distintos» con «Cobrar y entregar»):
+   *   - `folioVenta` es el folio de la ORDEN —el que entra al corte y con el que
+   *     se concilia la venta—, y va en «FOLIO #».
+   *   - `folioEncargo` es el folio propio del ENCARGO (su propia secuencia), que
+   *     identifica el apartado; va entre paréntesis como «(encargo #N)».
+   * Antes esta función recibía UN solo número y lo ponía en los dos lados, así
+   * que «Cobrar y entregar» sacaba el folio del encargo (212) como folio de la
+   * venta, cuando la orden era otra (2572): no cuadraba con el corte. El camino
+   * del carrito ya los separaba; esto lo alinea.
+   *
+   * Si la terminal cobró, su voucher va PEGADO en la nota (la casa lo fijó así).
    */
   function notaDeEncargo(
     e: Encargo,
-    folio: number | string,
+    folioVenta: number | string,
+    folioEncargo: number | null,
     metodo: 'efectivo' | 'tarjeta',
     voucher: VoucherTerminal | null = null,
   ): TicketData {
     return {
-      folio,
+      folio: folioVenta,
       fecha: new Date(),
       cajero: empleado?.nombre,
       canal: 'Caja',
@@ -461,10 +495,30 @@ export function Encargos() {
       })),
       anticipo: e.anticipo || undefined,
       clienteNombre:
-        typeof folio === 'number' ? `${e.cliente} (encargo #${folio})` : e.cliente,
+        folioEncargo != null ? `${e.cliente} (encargo #${folioEncargo})` : e.cliente,
       metodoPago: metodo === 'efectivo' ? 'Efectivo' : 'Terminal 1',
       tarjeta: voucher ?? undefined,
     }
+  }
+
+  /**
+   * Lee, DESPUÉS de cobrar, los dos folios de la nota: el de la venta (orden) y
+   * el del encargo. El del encargo se asigna al cobrar, así que el `e` en
+   * memoria (apartado) lo trae en null; por eso se relee de la base.
+   */
+  async function foliosParaNota(
+    e: Encargo,
+    ordenIdConocido?: string | null,
+  ): Promise<{ folioVenta: number | string; folioEncargo: number | null; ordenId: string | null }> {
+    const { data: row } = await sb
+      .from('encargos')
+      .select('folio, orden_id')
+      .eq('id', e.id)
+      .single()
+    const folioEncargo = (row?.folio as number | null) ?? e.folio ?? null
+    const ordenId = ordenIdConocido ?? (row?.orden_id as string | null) ?? null
+    const folioVenta = ordenId ? await folioDeOrden(sb, ordenId) : null
+    return { folioVenta: folioVenta ?? '—', folioEncargo, ordenId }
   }
 
   /**
@@ -475,16 +529,12 @@ export function Encargos() {
   async function cobrarYSacarNota(e: Encargo, metodo: 'efectivo' | 'tarjeta'): Promise<number> {
     const saldo = await cobrarEncargo(sb, e.id, metodo)
     // `fn_encargo_cobrar` dejó el encargo `pagado` con su `orden_id` y `folio`.
-    // Se releen: el folio para la nota, y el orden_id para sacar el ticket POR
-    // LA MISMA VÍA que cualquier venta —la cola de la térmica—, un solo trabajo
-    // confirmado en Admin (antes caía al navegador y salía la tira duplicada).
-    const { data: row } = await sb
-      .from('encargos')
-      .select('folio, orden_id')
-      .eq('id', e.id)
-      .single()
-    const nota = notaDeEncargo(e, (row?.folio as number | null) ?? '—', metodo)
-    await sacarTicket((row?.orden_id as string | null) ?? null, nota)
+    // Se releen los DOS folios (venta y encargo) y el `orden_id` para sacar el
+    // ticket POR LA MISMA VÍA que cualquier venta —la cola de la térmica—, un
+    // solo trabajo confirmado en Admin. El «FOLIO #» del ticket es el de la
+    // VENTA (orden), no el del encargo: así cuadra con el corte.
+    const { folioVenta, folioEncargo, ordenId } = await foliosParaNota(e)
+    await sacarTicket(ordenId, notaDeEncargo(e, folioVenta, folioEncargo, metodo))
     return saldo
   }
 
@@ -551,7 +601,9 @@ export function Encargos() {
           return
         }
         if (r.via === 'pinpad') {
-          await sacarTicket(r.ordenId, notaDeEncargo(e, r.folio ?? '—', 'tarjeta', r.voucher))
+          // r.folio YA es el folio de la venta (orden); el del encargo se relee.
+          const { folioEncargo } = await foliosParaNota(e, r.ordenId)
+          await sacarTicket(r.ordenId, notaDeEncargo(e, r.folio ?? '—', folioEncargo, 'tarjeta', r.voucher))
           setCobroDirecto(null)
           setError(null)
           setAviso(`Cobrado con terminal a ${e.cliente}. Entró al corte del turno.`)
@@ -583,10 +635,12 @@ export function Encargos() {
   }
 
   /**
-   * «Cobrar y entregar» de un jalón: el cliente paga y se lleva su encargo en el
-   * mismo acto. Cobra (efectivo o terminal), saca la nota y lo marca entregado,
-   * así pasa directo al historial sin el paso aparte de «Entregar». Es para el
-   * mostrador, donde pagar y recoger es un solo momento.
+   * Respaldo de «Cobrar y entregar» SIN carrito: cobra (efectivo o terminal),
+   * saca la nota y marca entregado (pasa al historial), de un jalón. Se usa solo
+   * cuando el encargo NO se pudo armar en el carrito (un renglón salió del menú).
+   * El camino normal de «Cobrar y entregar» va por el CARRITO como «Cobrar»
+   * (`llevarAlCarrito(e, { entregar: true })` → la caja lo marca entregado al
+   * cubrir el total), para poder agregar lo que el cliente se lleve de más.
    */
   async function cobrarYEntregar(e: Encargo, metodo: 'efectivo' | 'tarjeta') {
     setOcupado(e.id)
@@ -601,9 +655,11 @@ export function Encargos() {
           return
         }
         if (r.via === 'pinpad') {
+          // r.folio YA es el folio de la venta (orden); el del encargo se relee.
+          const { folioEncargo } = await foliosParaNota(e, r.ordenId)
           await marcarEncargoEntregado(sb, e.id)
-          await sacarTicket(r.ordenId, notaDeEncargo(e, r.folio ?? '—', 'tarjeta', r.voucher))
-          setEntregarRapido(null)
+          await sacarTicket(r.ordenId, notaDeEncargo(e, r.folio ?? '—', folioEncargo, 'tarjeta', r.voucher))
+          setCobroDirecto(null); setDirectoEntrega(false)
           setError(null)
           setAviso(`Cobrado con terminal y entregado a ${e.cliente}. Pasó al historial.`)
           await cargar(false)
@@ -613,7 +669,7 @@ export function Encargos() {
         // registra como tarjeta; igual se entrega.
         const saldoM = await cobrarYSacarNota(e, 'tarjeta')
         await marcarEncargoEntregado(sb, e.id)
-        setEntregarRapido(null)
+        setCobroDirecto(null); setDirectoEntrega(false)
         setError(null)
         setAviso(`La terminal no está conectada: cobra ${mxn(saldoM)} en la pinpad a mano. Entregado a ${e.cliente}, pasó al historial.`)
         await cargar(false)
@@ -622,7 +678,7 @@ export function Encargos() {
       const saldo = await cobrarYSacarNota(e, 'efectivo')
       // Recién cobrado queda 'pagado'; marcarlo entregado lo cierra al historial.
       await marcarEncargoEntregado(sb, e.id)
-      setEntregarRapido(null)
+      setCobroDirecto(null); setDirectoEntrega(false)
       setError(null)
       setAviso(`Cobrado ${mxn(saldo)} y entregado a ${e.cliente}. Pasó al historial.`)
       await cargar(false)
@@ -1590,47 +1646,21 @@ export function Encargos() {
                                   >
                                     {ocupado === e.id ? '…' : 'Cobrar'}
                                   </button>
-                                  {/* «Cobrar y entregar»: el cliente paga y se
-                                      lleva su encargo en el mismo acto. Al tocar,
-                                      se despliegan Efectivo / Terminal; al elegir,
-                                      cobra, saca la nota y lo manda al historial.
-                                      Un toque menos que Cobrar + Entregar. */}
-                                  {entregarRapido !== e.id ? (
-                                    <button
-                                      onClick={() => { setEntregarRapido(e.id); setCobroDirecto(null) }}
-                                      disabled={ocupado === e.id}
-                                      className={`${btn} border border-sa-green text-sa-green`}
-                                      title="El cliente paga y se lleva su encargo ahora: cobra, saca la nota y lo pasa al historial en un paso"
-                                    >
-                                      Cobrar y entregar
-                                    </button>
-                                  ) : (
-                                    <>
-                                      <button
-                                        onClick={() => void cobrarYEntregar(e, 'efectivo')}
-                                        disabled={ocupado === e.id}
-                                        className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-5 py-2.5 rounded-full font-mono text-sm uppercase tracking-wide disabled:opacity-40 transition-colors"
-                                        title="Cobra en efectivo, saca la nota y lo entrega (pasa al historial)"
-                                      >
-                                        {ocupado === e.id ? '…' : 'Entregar · efectivo'}
-                                      </button>
-                                      <button
-                                        onClick={() => void cobrarYEntregar(e, 'tarjeta')}
-                                        disabled={ocupado === e.id}
-                                        className="bg-sa-green-ink hover:bg-sa-green-ink/85 text-sa-cream px-5 py-2.5 rounded-full font-mono text-sm uppercase tracking-wide disabled:opacity-40 transition-colors"
-                                        title="Cobra con la terminal, saca la nota y lo entrega (pasa al historial)"
-                                      >
-                                        Entregar · terminal
-                                      </button>
-                                      <button
-                                        onClick={() => setEntregarRapido(null)}
-                                        disabled={ocupado === e.id}
-                                        className={`${btn} border border-sa-green-ink/15 text-sa-green-ink/60`}
-                                      >
-                                        No
-                                      </button>
-                                    </>
-                                  )}
+                                  {/* «Cobrar y entregar»: IGUAL que «Cobrar» —lo
+                                      manda al carrito ya precargado, donde se
+                                      elige cómo paga y se puede agregar lo que se
+                                      lleve de más—, y al cubrir el total ADEMÁS
+                                      lo marca entregado (pasa al historial), para
+                                      no darle «Entregar» aparte. Es para cuando
+                                      el cliente paga y se lo lleva ahora. */}
+                                  <button
+                                    onClick={() => void llevarAlCarrito(e, { entregar: true })}
+                                    disabled={ocupado === e.id}
+                                    className={`${btn} border border-sa-green text-sa-green`}
+                                    title="Lo pasa al carrito como «Cobrar» (eliges cómo paga, agregas lo que se lleve de más) y además lo entrega: para cuando el cliente paga y se lo lleva ahora"
+                                  >
+                                    {ocupado === e.id ? '…' : 'Cobrar y entregar'}
+                                  </button>
                                 </>
                               )}
                               {/* Respaldo: si el encargo no se pudo pasar al
@@ -1639,18 +1669,18 @@ export function Encargos() {
                               {cobroDirecto === e.id && (
                                 <>
                                   <button
-                                    onClick={() => void cobrarDirecto(e, 'efectivo')}
+                                    onClick={() => void (directoEntrega ? cobrarYEntregar(e, 'efectivo') : cobrarDirecto(e, 'efectivo'))}
                                     disabled={ocupado === e.id}
                                     className="bg-sa-green hover:bg-sa-green-deep text-sa-cream px-5 py-2.5 rounded-full font-mono text-sm uppercase tracking-wide disabled:opacity-40 transition-colors"
                                   >
-                                    {ocupado === e.id ? '…' : 'Cobrar efectivo'}
+                                    {ocupado === e.id ? '…' : directoEntrega ? 'Entregar · efectivo' : 'Cobrar efectivo'}
                                   </button>
                                   <button
-                                    onClick={() => void cobrarDirecto(e, 'tarjeta')}
+                                    onClick={() => void (directoEntrega ? cobrarYEntregar(e, 'tarjeta') : cobrarDirecto(e, 'tarjeta'))}
                                     disabled={ocupado === e.id}
                                     className="bg-sa-green-ink hover:bg-sa-green-ink/85 text-sa-cream px-5 py-2.5 rounded-full font-mono text-sm uppercase tracking-wide disabled:opacity-40 transition-colors"
                                   >
-                                    Cobrar terminal
+                                    {directoEntrega ? 'Entregar · terminal' : 'Cobrar terminal'}
                                   </button>
                                 </>
                               )}

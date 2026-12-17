@@ -220,26 +220,24 @@ function armarTicket(data, negocio, ancho = COLUMNAS_80MM) {
   }
   if (data.referenciaPago && !data.tarjeta) L.push(`Ref. ${data.referenciaPago}`);
   if (data.tarjeta) {
+    const chicoNeg = (t) => estilo(t, { alinear: "centro", fuente: "B", negrita: true });
     L.push("");
-    L.push(estilo("BANORTE", { negrita: true, alinear: "centro" }));
-    L.push(estilo(operacionDeVoucher(data.tarjeta), { negrita: true, alinear: "centro" }));
-    for (const [k, v] of parejasDeVoucher(data.tarjeta)) L.push(parear(k, v));
+    L.push(chicoNeg("BANORTE"));
+    L.push(chicoNeg(operacionDeVoucher(data.tarjeta)));
+    for (const [k, v] of parejasDeVoucher(data.tarjeta)) L.push(estilo(parear(k, v), { fuente: "B" }));
     const validacion = validacionDeVoucher(data.tarjeta.pin);
     const leyenda = leyendaDeValidacion(validacion);
     const aprobada = resultadoDeVoucher(data.tarjeta) === "APROBADA";
     if (aprobada) {
-      L.push("");
-      L.push(estilo(leyenda, { negrita: true, alinear: "centro" }));
+      L.push(chicoNeg(leyenda));
       if (validacion === "firma") {
         L.push("");
-        L.push("");
-        L.push(centrar("_".repeat(Math.min(28, ancho - 4))));
-        L.push(centrar("Firma"));
+        L.push(centrar("_".repeat(Math.min(24, ancho - 4))));
+        L.push(chico("Firma"));
       }
     }
-    L.push("");
-    L.push(estilo("RESULTADO DE LA TRANSACCION", { alinear: "centro" }));
-    L.push(estilo(resultadoDeVoucher(data.tarjeta), { negrita: true, alinear: "centro" }));
+    L.push(chico("RESULTADO DE LA TRANSACCION"));
+    L.push(chicoNeg(resultadoDeVoucher(data.tarjeta)));
   }
   if (data.recibido != null && data.recibido >= total) {
     L.push(parear("Recibido", pesos(data.recibido)));

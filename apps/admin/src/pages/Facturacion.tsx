@@ -13,6 +13,7 @@ import FacturacionCliente from './FacturacionCliente'
 import FacturacionDesglose from './FacturacionDesglose'
 import ResumenGlobalPeriodo from './ResumenGlobalPeriodo'
 import ProductoFiscalTasaCero from './ProductoFiscalTasaCero'
+import Isyconta from './Isyconta'
 
 /**
  * Admin → Facturación: la factura GLOBAL con ContaDigital (Isyconta), en tres
@@ -326,7 +327,7 @@ export default function Facturacion({
 } = {}) {
   // Global (a público en general), nominativa (a un cliente) o el desglose
   // informativo por método (para que contabilidad vea qué timbrar).
-  const [modo, setModo] = useState<'global' | 'cliente' | 'desglose'>('global')
+  const [modo, setModo] = useState<'global' | 'cliente' | 'desglose' | 'isyconta'>('global')
   const [sub, setSub] = useState<SubModo>('dia')
 
   const [fecha, setFecha] = useState(hoyMerida)
@@ -539,7 +540,7 @@ export default function Facturacion({
       />
 
       <div className="flex flex-wrap gap-2">
-        {([['global', 'Factura global'], ['cliente', 'Facturar a un cliente'], ['desglose', 'Desglose por método']] as const).map(([m, label]) => (
+        {([['global', 'Factura global'], ['cliente', 'Facturar a un cliente'], ['desglose', 'Desglose por método'], ['isyconta', 'Isyconta']] as const).map(([m, label]) => (
           <button
             key={m}
             onClick={() => setModo(m)}
@@ -551,7 +552,9 @@ export default function Facturacion({
         ))}
       </div>
 
-      {modo === 'desglose' ? (
+      {modo === 'isyconta' ? (
+        <Isyconta embebido />
+      ) : modo === 'desglose' ? (
         <FacturacionDesglose alTimbrarManual={timbrarComoManual} />
       ) : modo === 'cliente' ? <FacturacionCliente /> : (
       <>

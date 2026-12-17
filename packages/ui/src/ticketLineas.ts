@@ -415,34 +415,36 @@ export function armarTicket(
   if (data.referenciaPago && !data.tarjeta) L.push(`Ref. ${data.referenciaPago}`)
   if (data.tarjeta) {
     // ---- El voucher de la terminal (Anexo VII de Interredes) ----
-    // Pareja por renglón, con lo que vino. La matriz de certificación de
-    // Banorte pide tres cosas explícitas: el tipo de operación (VENTA), la
-    // leyenda de validación y el resultado (APROBADA / DECLINADA).
+    // En fuente CHICA (FontB) y APRETADO, para gastar menos papel (lo pidió la
+    // casa). Se queda lo que la matriz de certificación de Banorte pide
+    // explícito: el tipo de operación (VENTA), la leyenda de validación, y el
+    // resultado (APROBADA / DECLINADA) ROTULADO como «resultado de la
+    // transacción», que es como el certificador lo busca. Lo que se recortó son
+    // los renglones en blanco de sobra, no el contenido.
+    const chicoNeg = (t: string): MarcaEstilo => estilo(t, { alinear: 'centro', fuente: 'B', negrita: true })
     L.push('')
-    L.push(estilo('BANORTE', { negrita: true, alinear: 'centro' }))
-    L.push(estilo(operacionDeVoucher(data.tarjeta), { negrita: true, alinear: 'centro' }))
-    for (const [k, v] of parejasDeVoucher(data.tarjeta)) L.push(parear(k, v))
+    L.push(chicoNeg('BANORTE'))
+    L.push(chicoNeg(operacionDeVoucher(data.tarjeta)))
+    for (const [k, v] of parejasDeVoucher(data.tarjeta)) L.push(estilo(parear(k, v), { fuente: 'B' }))
     const validacion = validacionDeVoucher(data.tarjeta.pin)
     const leyenda = leyendaDeValidacion(validacion)
     // Una transacción DECLINADA no autoriza nada: sin leyenda ni raya de firma.
     const aprobada = resultadoDeVoucher(data.tarjeta) === 'APROBADA'
     if (aprobada) {
-      L.push('')
-      L.push(estilo(leyenda, { negrita: true, alinear: 'centro' }))
+      L.push(chicoNeg(leyenda))
       // «CON FIRMA» (chip, chip+NIP, banda) lleva además la raya para firmar;
-      // «SIN FIRMA» (QPS/contactless) no.
+      // «SIN FIRMA» (QPS/contactless) no. Una sola línea en blanco basta de
+      // espacio para firmar, sin gastar medio ticket.
       if (validacion === 'firma') {
         L.push('')
-        L.push('')
-        L.push(centrar('_'.repeat(Math.min(28, ancho - 4))))
-        L.push(centrar('Firma'))
+        L.push(centrar('_'.repeat(Math.min(24, ancho - 4))))
+        L.push(chico('Firma'))
       }
     }
     // El resultado va ROTULADO, no como un sello suelto: el certificador de
     // Banorte lo busca como «resultado de la transacción», así que se nombra.
-    L.push('')
-    L.push(estilo('RESULTADO DE LA TRANSACCION', { alinear: 'centro' }))
-    L.push(estilo(resultadoDeVoucher(data.tarjeta), { negrita: true, alinear: 'centro' }))
+    L.push(chico('RESULTADO DE LA TRANSACCION'))
+    L.push(chicoNeg(resultadoDeVoucher(data.tarjeta)))
   }
   if (data.recibido != null && data.recibido >= total) {
     L.push(parear('Recibido', pesos(data.recibido)))

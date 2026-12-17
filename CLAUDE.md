@@ -402,6 +402,19 @@ inventario y el corte sigue siendo `fn_encargo_cobrar`. `empacado_at` es una
 fecha y no un "sí" por la misma razón que `contado_at`: un dato sin fecha no
 se puede creer.
 
+**Un encargo PAGADO todavía se empaca** (16/12, `20261216160000`).
+`fn_encargo_empacar` rechazaba todo lo que no fuera `apartado` —«El encargo #%
+está %, ya no se empaca.»— confundiendo **pagado con entregado**: un `pagado`
+es «pagado · pendiente de entrega», sigue en la mesa de empaque esperando que
+alguien corte los paquetes. Era el reclamo de la casa (video 16/12): tocar «Ya
+está empacado» en un encargo pagado tiraba el aviso y no se marcaba ni en
+Empaque ni en la caja. Ahora empaca `apartado` **y** `pagado` (solo
+`entregado`/`cancelado`/`no_vino` quedan fuera, que ya no están en la tienda) —
+misma distinción que `fn_encargo_editar_datos`/`fn_encargo_eliminar`. El índice
+`encargos_por_empacar_idx` se recreó con el mismo criterio. La caja (Encargos)
+ya pinta la pastilla «Empacado» desde `empacado_at` y recarga al abrir la
+pestaña, así que con la función arreglada se ve empacado ahí sin tocar nada más.
+
 ### 2.1 Costeos manda el CATÁLOGO — ya no la existencia
 
 `apps/costos` (un solo `index.html`, sin build) guarda TODO en una fila de
@@ -1494,6 +1507,29 @@ menú y no se puede armar en el carrito, se cobra directo en la tarjeta
 (`cobrarDirecto` → `cobrarEncargo` + nota por el navegador). Todo frontend, sin
 tocar la base.
 
+**«Cobrar y entregar» pasa por el CARRITO, igual que «Cobrar»** (17/12). La casa
+lo pidió (audios de Kenny): «Cobrar y entregar» cobraba directo con un cuadrito
+(efectivo/terminal) y NO pasaba por el carrito, así que si el cliente se llevaba
+algo de más había que sacar OTRA nota. Ahora el botón hace lo MISMO que «Cobrar»
+—`llevarAlCarrito(e, { entregar: true })`: manda el encargo al carrito ya
+precargado, donde se elige efectivo/terminal/mixto, se agrega lo que lleve de más
+y la nota sale al cubrir el total— y la ÚNICA diferencia es que al terminar
+**marca entregado** (pasa al historial), para no darle «Entregar» aparte
+(`Cobro.tsx`: `if (encargo?.entregar) marcarEncargoEntregado`). «Cobrar» sigue
+dejándolo «pagado · pendiente de entrega» (recoger otro día). El flag viaja en
+`EncargoEnCarrito.entregar`. Se quitó el cuadrito (`entregarRapido`); el cobro
+directo `cobrarYEntregar` quedó solo como **respaldo** para cuando un renglón del
+encargo ya salió del menú y no se puede armar en el carrito (`directoEntrega`).
+
+De paso se arregló el **folio** del respaldo directo: un encargo tiene DOS folios
+de secuencias distintas —`encargos.folio` (p. ej. #212) y `ordenes.folio` (la
+venta, la del corte, p. ej. #2572)—; la nota muestra el de la VENTA en «FOLIO #»
+y el del encargo en «(encargo #N)». El camino del carrito ya lo hacía bien (lee
+`folioDeOrden`); el directo ponía el del encargo en los dos lados (el reclamo
+«los folios salen distintos»). Arreglo: `notaDeEncargo(e, folioVenta,
+folioEncargo, …)` recibe los DOS y `foliosParaNota` los relee tras cobrar. Todo
+frontend; el agente no cambió (el folio viaja en el `TicketData`).
+
 ### 2.12 Cancelar y modificar una venta (del turno, con PIN de gerencia)
 
 La casa lo pidió: con el cliente todavía en el mostrador, a veces hay que
@@ -1819,6 +1855,37 @@ nuevo**: timbrar una global chica y bajar su XML (mismo pg_net) para ver que
 genérico), así que las dos facturaciones —global y nominativa, todos sus
 renglones— salen a tasa 0.
 
+**Módulo «Isyconta»: el tablero de ContaDigital** (16/12). La casa pidió, dentro
+de los módulos de Facturación, uno llamado **Isyconta** con el tablero de
+ContaDigital para KALALEV HOLDING, con los secretos que ya tiene el proyecto. Es
+una **pestaña DENTRO de Admin → Facturación** (el `modo` de `Facturacion.tsx`,
+junto a «Factura global», «Facturar a un cliente» y «Desglose»), **de solo
+lectura**. Como el rol **`contabilidad`** solo ve Facturación, ahí mismo ve
+Isyconta (gerencia también). Vive en `apps/admin/src/pages/Isyconta.tsx`
+(con prop `embebido` para no repetir el encabezado grande dentro de
+Facturación); se mira con `apps/admin/mirar/isyconta.html`.
+Lo alimenta la Edge Function **`contadigital-cuenta`** (autocontenida como
+`contadigital-clientes`, gerencia/contabilidad por `fn_puede_facturar`), con dos
+acciones:
+- **`resumen`** (al abrir): junta en una llamada lo que la API deja ver —emisor
+  y **TIMBRES disponibles** (Creditos de `conectar.json`), serie activa y
+  conteos de catálogos (`cfdi/utiles.json`), el **producto fiscal de pan** con su
+  trato de IVA (tasa 0% vs exento, de `productos.json`) y los **clientes dados de
+  alta** (`clientes.json`)—. El tablero pinta cifras arriba (timbres, ambiente,
+  serie, nº de clientes; timbres en carmín si quedan ≤5), y paneles de emisor,
+  producto fiscal (con la pastilla Tasa 0%/Revisar) y la tabla de clientes.
+- **`cfdis`** (botón «Buscar facturas emitidas»): **sonda** para listar los CFDI
+  ya emitidos (incluidos los hechos en el portal). El manual NO documenta ese
+  endpoint, así que prueba varias rutas (`/cfdi.json/{emp}`, `/cfdis.json/…`,
+  `/cfdi/listar.json/…`, `/cfdi/consultar.json/…`, `/comprobantes.json/…`) y
+  devuelve la primera que conteste una lista, o `disponible:false` con el detalle
+  de lo que se probó. Si la API no deja, el tablero dice que para conciliar se
+  exporten los XML del portal. Queda **por confirmar en vivo** cuál ruta (si
+  alguna) existe —desde este contenedor no se puede llamar (no hay JWT de
+  gerencia ni la API Key en la base)—.
+Query layer: `estadoContaDigital`/`sondearCfdisContaDigital` en
+`packages/supabase/src/queries/facturacion.ts`.
+
 ### 2.14 Cobro con tarjeta por el agente DLL (cola), y el voucher opcional
 
 La casa se fue por el camino **certificado** de Banorte: el DLL `PINPAD.TPV`
@@ -1878,6 +1945,19 @@ la caja pregunta «¿Imprimir voucher?» tras la venta con tarjeta), **siempre**
 primeros la nota NO lleva el voucher embebido (solo una `Ref.` corta), así no
 se imprime dos veces. La **razón social y el RFC** van chicos (FontB en
 térmica): son secundarios al logo.
+
+**El voucher EMBEBIDO en la nota va chico y apretado** (17/12, agente de caja
+**1.1.14**). La casa pidió gastar menos papel. El voucher que la nota embebe
+(`armarTicket` en `@lily/ui/papel`, modo `'nota'`) pasó a **FontB** y se le
+quitaron los renglones en blanco de sobra (el doble salto antes de la raya de
+firma, el blanco antes de «resultado»), quedando en el mismo orden que el
+voucher del navegador (`ticketHTML`). **NO se tocó el contenido** que la matriz
+de certificación de Banorte exige —tipo de operación (VENTA), leyenda de
+validación y «RESULTADO DE LA TRANSACCION» rotulado—, solo el espaciado y el
+tamaño. Como vive en `@lily/ui`, el **agente de caja se re-empaquetó** (`node
+apps/agente-caja/empaquetar.mjs`, `dist/` versionado) y subió de versión para
+que las PCs lo tomen solas desde `main` (§2.11). El voucher SUELTO (`armarVoucher`)
+no cambió: es la copia de certificación completa.
 
 **El voucher suelto sale por la TÉRMICA (cola), no por el navegador** (9/11,
 migración `20261109130000`). Antes `imprimirVoucherBanorte` iba por

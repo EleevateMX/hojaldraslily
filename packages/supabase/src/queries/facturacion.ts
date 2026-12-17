@@ -307,6 +307,74 @@ export async function ponerProductoTasaCero(sb: ClienteLily): Promise<ProductoFi
   return invocarFn<ProductoFiscal>(sb, 'contadigital-producto', { accion: 'tasa_cero' })
 }
 
+// -------------------- Isyconta: tablero de ContaDigital ---------------------
+// Estado de la cuenta de KALALEV HOLDING en ContaDigital, de solo lectura, con
+// los secretos del proyecto. Vive en la Edge Function `contadigital-cuenta`.
+
+/** El emisor y sus timbres, tal como los da ContaDigital. */
+export interface EmisorContaDigital {
+  id: number
+  rfc: string
+  nombre: string
+  cp: string | null
+  creditos: number | null
+}
+
+/** Un cliente de ContaDigital, resumido para el tablero. */
+export interface ClienteResumen {
+  id: number
+  rfc: string
+  razonSocial: string
+  regimenFiscal: string | null
+  usoCFDI: string | null
+  cp: string | null
+}
+
+/** El producto fiscal genérico de pan y su trato de impuesto. */
+export interface ProductoResumen {
+  id: number | null
+  claveSat: string | null
+  descripcion: string | null
+  fiscal: Record<string, unknown>
+  tasaCero: boolean
+}
+
+/** El estado completo de la cuenta de ContaDigital. */
+export interface EstadoContaDigital {
+  ok: boolean
+  ambiente?: string
+  emisor?: EmisorContaDigital
+  series?: { id: number | null; descripcion: string }[]
+  serie?: string | null
+  catalogos?: Record<string, number>
+  producto?: ProductoResumen | null
+  clientes?: ClienteResumen[]
+  error?: { codigo: string; mensaje: string }
+  faltan?: string[]
+  empresasDisponibles?: { id: number; rfc: string; nombre: string }[]
+}
+
+/** El resultado de sondear si ContaDigital deja listar los CFDI emitidos. */
+export interface SondaCfdis {
+  ok: boolean
+  disponible?: boolean
+  ruta?: string | null
+  total?: number
+  muestra?: Record<string, unknown>[]
+  intentos?: { ruta: string; resultado: string }[]
+  error?: { codigo: string; mensaje: string }
+}
+
+/** Lee el estado de la cuenta de ContaDigital (emisor, timbres, serie, clientes, producto). */
+export async function estadoContaDigital(sb: ClienteLily): Promise<EstadoContaDigital> {
+  return invocarFn<EstadoContaDigital>(sb, 'contadigital-cuenta', { accion: 'resumen' })
+}
+
+/** Sonda: ¿la API deja listar los CFDI ya emitidos (los del portal)? */
+export async function sondearCfdisContaDigital(sb: ClienteLily): Promise<SondaCfdis> {
+  return invocarFn<SondaCfdis>(sb, 'contadigital-cuenta', { accion: 'cfdis' })
+}
+
 // ----------------------- Facturación NOMINATIVA ----------------------------
 // Timbrar un FOLIO de venta a un cliente real (persona física o moral), aparte
 // de la global. Vive en la Edge Function `contadigital-nominativa`.
