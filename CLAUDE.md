@@ -1959,6 +1959,20 @@ apps/agente-caja/empaquetar.mjs`, `dist/` versionado) y subió de versión para
 que las PCs lo tomen solas desde `main` (§2.11). El voucher SUELTO (`armarVoucher`)
 no cambió: es la copia de certificación completa.
 
+**REVERTIDO el 17/12 (agente de vuelta a 1.1.13).** Esa mañana la caja reportó
+que el ticket no imprimía y el voucher reimpreso salía ilegible. El diagnóstico
+real fue OTRO —el agente de caja llevaba desde el 16/12 6:29 p.m. **latiendo pero
+sin reclamar trabajos** (se colgó con la térmica; la impresora además imprimía
+tenue, problema físico), con la cola de tickets (folios 2609–2612) y >1000 comandas
+atoradas—, NO el voucher chico: la PC seguía en **1.1.13** y ese cambio (1.1.14) ni
+siquiera lo había bajado. Para no meter una variable nueva al reiniciar el agente
+durante el incidente, se **revirtió el voucher chico en `main`**: `ticketLineas.ts`
+y la versión del agente volvieron a 1.1.13 (restaurados de `e87020b^`, re-empaquetado),
+así al reiniciar la PC queda idéntica a ayer. El arreglo del FOLIO del encargo
+(`Encargos.tsx`) y «Cobrar y entregar» por el carrito NO se tocaron (son web, ajenos a
+la impresión). El voucher chico queda guardado en el commit `e87020b` para re-aplicarlo
+cuando la impresión esté sana y se pueda ver con calma.
+
 **El voucher suelto sale por la TÉRMICA (cola), no por el navegador** (9/11,
 migración `20261109130000`). Antes `imprimirVoucherBanorte` iba por
 `window.print()` a la predeterminada de Windows —el mismo fallo silencioso que
