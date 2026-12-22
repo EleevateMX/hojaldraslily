@@ -1894,12 +1894,12 @@ Desglose** (`FacturacionDesglose.tsx`, con `fuenteFolio` para el arnés
 `apps/admin/mirar/facturacion-desglose.html`). La función `fn_folio_con_pago(folio)`
 reusa el mismo `vw_pagos_por_metodo` probado que la global por banco; solo
 gerencia/contabilidad (`fn_puede_facturar`). Query: `folioConPago` en
-`queries/facturacion.ts`. **PENDIENTE DE APLICAR**: la migración
-`20261222120000_folio_con_pago.sql` está escrita pero NO aplicada —el MCP de
-Supabase perdió permiso al mover el proyecto a la org Nuvora (token del conector
-por reconectar)—; hasta aplicarla el conteo queda **229 archivos / 228 aplicadas**
-y el buscador rebota en producción. Al reconectar: aplicar por MCP, probar con un
-folio real (y uno mixto), y ahí sí el conteo cuadra 229/229 y se mezcla a `main`.
+`queries/facturacion.ts`. **Aplicada y verificada el 22/12** por MCP (tras
+reconectar el token del conector: el proyecto se movió a la org **Nuvora**, lo
+que dejó al token viejo sin permiso un rato). Probada con el folio **2701 mixto**
+($540 = tarjeta $340 + efectivo $200, dos renglones) y **2947 simple** ($700
+tarjeta); un folio inexistente devuelve vacío y el candado rebota a quien no es
+gerencia/contabilidad.
 
 ### 2.14 Cobro con tarjeta por el agente DLL (cola), y el voucher opcional
 
