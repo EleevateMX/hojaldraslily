@@ -12,8 +12,20 @@
  */
 import { createRoot } from 'react-dom/client'
 import FacturacionDesglose from '../src/pages/FacturacionDesglose'
-import type { DesgloseMetodo, CoberturaPeriodo } from '@lily/supabase'
+import type { DesgloseMetodo, CoberturaPeriodo, FolioConPago } from '@lily/supabase'
 import '../src/index.css'
+
+// Un folio mixto de ejemplo, para ver el buscador: pagó parte efectivo y parte
+// terminal.
+const FOLIOS: Record<number, FolioConPago> = {
+  2572: {
+    folio: 2572, fecha: '2026-12-15', hora: '01:38 PM', canal: 'pos', total: 438, estado: 'pagada', cancelada: false,
+    partes: [
+      { metodo: 'efectivo', importe: 200 },
+      { metodo: 'tarjeta', importe: 238 },
+    ],
+  },
+}
 
 const DESGLOSE: DesgloseMetodo[] = [
   { metodo: 'tarjeta', notas: 203, importe: 66530, primera_nota: 1857, ultima_nota: 2147 },
@@ -33,6 +45,7 @@ createRoot(document.getElementById('root')!).render(
       <FacturacionDesglose
         fuente={async () => DESGLOSE}
         fuenteCobertura={async () => COBERTURA}
+        fuenteFolio={async (f) => FOLIOS[f] ?? null}
         alTimbrarManual={(a) => alert(`Al Monto manual: ${a.etiqueta} ${a.desde}→${a.hasta} = $${a.total}`)}
       />
     </div>

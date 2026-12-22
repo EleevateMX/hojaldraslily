@@ -1886,6 +1886,21 @@ acciones:
 Query layer: `estadoContaDigital`/`sondearCfdisContaDigital` en
 `packages/supabase/src/queries/facturacion.ts`.
 
+**Buscar un FOLIO: su total y con qué se pagó** (22/12). La casa lo pidió para
+facturación: teclear un folio y ver su **total** y su(s) **método(s) de pago**,
+con un pago MIXTO desglosado **una parte por método** (Efectivo $200 + Terminal 1
+$238), que es lo exacto para reconciliar. Vive arriba de **Admin → Facturación →
+Desglose** (`FacturacionDesglose.tsx`, con `fuenteFolio` para el arnés
+`apps/admin/mirar/facturacion-desglose.html`). La función `fn_folio_con_pago(folio)`
+reusa el mismo `vw_pagos_por_metodo` probado que la global por banco; solo
+gerencia/contabilidad (`fn_puede_facturar`). Query: `folioConPago` en
+`queries/facturacion.ts`. **PENDIENTE DE APLICAR**: la migración
+`20261222120000_folio_con_pago.sql` está escrita pero NO aplicada —el MCP de
+Supabase perdió permiso al mover el proyecto a la org Nuvora (token del conector
+por reconectar)—; hasta aplicarla el conteo queda **229 archivos / 228 aplicadas**
+y el buscador rebota en producción. Al reconectar: aplicar por MCP, probar con un
+folio real (y uno mixto), y ahí sí el conteo cuadra 229/229 y se mezcla a `main`.
+
 ### 2.14 Cobro con tarjeta por el agente DLL (cola), y el voucher opcional
 
 La casa se fue por el camino **certificado** de Banorte: el DLL `PINPAD.TPV`

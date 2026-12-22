@@ -104,6 +104,61 @@ export async function desgloseVentasPeriodo(sb: ClienteLily, desde: string, hast
   return (await rpc<DesgloseMetodo[] | null>(sb, 'fn_ventas_desglose_periodo', { p_desde: desde, p_hasta: hasta })) ?? []
 }
 
+// --------- Buscar un folio: su total y con qué se pagó --------------------
+// La contadora teclea un folio y quiere su total y su(s) método(s) de pago.
+// Un pago MIXTO sale como VARIAS partes (una por método). Solo lectura.
+
+/** Una parte de pago de un folio: con qué se pagó y cuánto. */
+export interface PartePagoFolio {
+  /** `efectivo` | `tarjeta` | `inbursa` | `transferencia` | `rappi` | … */
+  metodo: string
+  importe: number
+}
+
+/** Un folio con su total y con qué se pagó (una o varias partes). */
+export interface FolioConPago {
+  folio: number
+  fecha: string
+  hora: string
+  canal: string
+  total: number
+  estado: string
+  cancelada: boolean
+  /** Las partes de pago aprobadas. Vacío = folio sin pago vigente (sin cobrar o cancelado). */
+  partes: PartePagoFolio[]
+}
+
+interface RenglonFolioPago {
+  folio: number
+  fecha: string
+  hora: string
+  canal: string
+  total: number | string
+  estado: string
+  cancelada: boolean
+  metodo: string | null
+  importe: number | string | null
+}
+
+/** Busca un folio y devuelve su total y con qué se pagó, o null si no existe. */
+export async function folioConPago(sb: ClienteLily, folio: number): Promise<FolioConPago | null> {
+  const filas = (await rpc<RenglonFolioPago[] | null>(sb, 'fn_folio_con_pago', { p_folio: folio })) ?? []
+  if (filas.length === 0) return null
+  const r = filas[0]
+  return {
+    folio: r.folio,
+    fecha: r.fecha,
+    hora: r.hora,
+    canal: r.canal,
+    total: Number(r.total),
+    estado: r.estado,
+    cancelada: r.cancelada,
+    partes: filas
+      .filter((f) => f.metodo != null)
+      .map((f) => ({ metodo: f.metodo as string, importe: Number(f.importe) })),
+  }
+}
+
 /** Qué notas abarca un periodo: de cuál a cuál, cuántas, su total y cuántas ya se facturaron. */
 export interface CoberturaPeriodo {
   primera_nota: number | null

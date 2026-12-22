@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { sb } from '../lib/sb'
 import {
-  desgloseVentasPeriodo, periodoCobertura,
-  type DesgloseMetodo, type CoberturaPeriodo,
+  desgloseVentasPeriodo, periodoCobertura, folioConPago,
+  type DesgloseMetodo, type CoberturaPeriodo, type FolioConPago,
 } from '@lily/supabase'
 import { mxn, mensajeDeError } from '@lily/utils'
 import { Loading, ErrorMsg, Panel, Field, cx } from '../ui'
@@ -66,11 +66,13 @@ function etiquetaMetodos(keys: string[]): string {
 export default function FacturacionDesglose({
   fuente = (d: string, h: string) => desgloseVentasPeriodo(sb, d, h),
   fuenteCobertura = (d: string, h: string) => periodoCobertura(sb, d, h),
+  fuenteFolio = (f: number) => folioConPago(sb, f),
   /** Lleva el importe de los métodos marcados al «Monto manual», con todo puesto. */
   alTimbrarManual,
 }: {
   fuente?: (desde: string, hasta: string) => Promise<DesgloseMetodo[]>
   fuenteCobertura?: (desde: string, hasta: string) => Promise<CoberturaPeriodo | null>
+  fuenteFolio?: (folio: number) => Promise<FolioConPago | null>
   alTimbrarManual?: (a: { desde: string; hasta: string; total: number; etiqueta: string }) => void
 } = {}) {
   const [desde, setDesde] = useState(inicioDeMes)
@@ -81,6 +83,27 @@ export default function FacturacionDesglose({
   const [error, setError] = useState<string | null>(null)
   // Qué métodos están marcados para timbrar. Se arma el importe sumando estos.
   const [sel, setSel] = useState<Set<string>>(new Set())
+
+  // Buscar un folio: su total y con qué se pagó (una o varias partes).
+  const [folioBuscar, setFolioBuscar] = useState('')
+  const [folioRes, setFolioRes] = useState<FolioConPago | null>(null)
+  const [folioMsg, setFolioMsg] = useState<string | null>(null)
+  const [buscandoFolio, setBuscandoFolio] = useState(false)
+
+  async function buscarFolio() {
+    const n = parseInt(folioBuscar.trim(), 10)
+    if (!Number.isFinite(n) || n <= 0) { setFolioMsg('Escribe un número de folio.'); setFolioRes(null); return }
+    setBuscandoFolio(true); setFolioMsg(null)
+    try {
+      const r = await fuenteFolio(n)
+      if (!r) { setFolioRes(null); setFolioMsg(`No existe el folio #${n}.`) }
+      else { setFolioRes(r); setFolioMsg(null) }
+    } catch (e) {
+      setFolioRes(null); setFolioMsg(mensajeDeError(e))
+    } finally {
+      setBuscandoFolio(false)
+    }
+  }
 
   async function cargar() {
     if (hasta < desde) { setError('El fin del periodo es antes del inicio.'); return }
@@ -129,6 +152,64 @@ export default function FacturacionDesglose({
 
   return (
     <div className="space-y-4">
+      {/* Buscar un folio: su total y con qué se pagó, parte por parte. */}
+      <Panel>
+        <p className={cx.label}>Buscar un folio</p>
+        <p className={`mb-2 text-sm ${cx.muted}`}>Teclea un folio y ve su total y con qué se pagó.</p>
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Folio #">
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              value={folioBuscar}
+              onChange={(e) => setFolioBuscar(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') void buscarFolio() }}
+              placeholder="2572"
+              className={cx.input}
+            />
+          </Field>
+          <button className={cx.btnPrimary} disabled={buscandoFolio} onClick={() => void buscarFolio()}>
+            {buscandoFolio ? 'Buscando…' : 'Buscar'}
+          </button>
+        </div>
+
+        {folioMsg && <p className={`mt-2 text-sm ${cx.muted}`}>{folioMsg}</p>}
+
+        {folioRes && (
+          <div className="mt-3 rounded-sa border border-sa-green-ink/15 bg-white p-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <p className="font-display text-xl text-sa-green-ink">
+                Folio #{folioRes.folio}
+                {folioRes.cancelada && (
+                  <span className="ml-2 text-sm font-body text-sa-green-deep">· CANCELADA</span>
+                )}
+              </p>
+              <p className="font-display text-2xl text-sa-green-ink">{mxn(folioRes.total)}</p>
+            </div>
+            <p className={`text-sm ${cx.muted}`}>
+              {folioRes.fecha} · {folioRes.hora} · {folioRes.canal}
+            </p>
+
+            <p className={`${cx.label} mt-3`}>Con qué se pagó</p>
+            {folioRes.partes.length === 0 ? (
+              <p className={`text-sm ${cx.muted}`}>Sin pago vigente (sin cobrar o cancelado).</p>
+            ) : (
+              <table className="w-full text-sm">
+                <tbody>
+                  {folioRes.partes.map((p, i) => (
+                    <tr key={`${p.metodo}-${i}`} className="border-t border-sa-green-ink/10">
+                      <td className="py-1.5">{NOMBRE_METODO[p.metodo] ?? p.metodo}</td>
+                      <td className="py-1.5 text-right font-semibold">{mxn(p.importe)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+      </Panel>
+
       <div className="rounded-sa border border-sa-green-ink/15 bg-sa-cream-soft px-4 py-3 text-sm text-sa-green-ink">
         <b>Informativo.</b> Aquí ves cuánto entró por cada forma de pago en el periodo.
         Para la vía normal —<b>folio por folio y por banco, Efectivo incluido</b>— usa
