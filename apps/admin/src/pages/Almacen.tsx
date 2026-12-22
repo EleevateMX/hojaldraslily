@@ -15,7 +15,7 @@ import {
   type Encargo,
   type ProductoDelDia,
 } from '@lily/supabase'
-import { SelectorDeHora } from '@lily/ui'
+import { SelectorDeHora, SelectorDeFecha } from '@lily/ui'
 import { mxn, mensajeDeError, urlDeFoto, medidaDeVenta } from '@lily/utils'
 import { PageHeader, Loading, ErrorMsg, cx } from '../ui'
 
@@ -332,11 +332,11 @@ function Apartar({
             </div>
             <div>
               <label className={cx.label}>¿Para cuándo?</label>
-              <input
-                type="date"
-                className={cx.input}
+              <SelectorDeFecha
+                className={`${cx.input} text-left`}
+                aria-label="Fecha de entrega"
                 value={fecha}
-                onChange={(ev) => setFecha(ev.target.value)}
+                onChange={setFecha}
               />
             </div>
             <div>
