@@ -32,7 +32,7 @@ import {
   type OrdenConTiempo,
   type MetodoAnticipo,
 } from '@lily/supabase'
-import { SelectorDeHora, type TicketData } from '@lily/ui'
+import { SelectorDeHora, SelectorDeFecha, type TicketData } from '@lily/ui'
 import { obtenerTerminal, type VoucherTerminal } from '@lily/payments'
 import { usePosStore } from '@/store/posStore'
 import { mxn, mensajeDeError, urlDeFoto, medidaDeVenta } from '@lily/utils'
@@ -1143,11 +1143,11 @@ export function Encargos() {
                 // y el nombre parpadearía mientras el cajero todavía teclea.
                 onBlur={() => void buscarCliente()}
               />
-              <input
-                type="date"
-                className="px-3 py-2.5 border border-sa-green-ink/15 rounded-sa text-sm"
+              <SelectorDeFecha
+                className="px-3 py-2.5 border border-sa-green-ink/15 rounded-sa text-sm text-left w-full"
+                aria-label="Fecha de entrega"
                 value={fecha}
-                onChange={(e) => setFecha(e.target.value)}
+                onChange={setFecha}
               />
               {/* Desplegable en 12 h, mañana y tarde, y no texto libre: lo
                   que guarda es «HH:MM», que `minutosDeHora` lee sin adivinar
